@@ -2,11 +2,11 @@
 
 /**
  * ============================================================================
- * PORTAL DO CAMINHONEIRO - TELA DE CADASTRO (MÁSCARA E VALIDAÇÃO DE DATA)
+ * PORTAL DO CAMINHONEIRO - TELA DE CADASTRO (COM TRAVA E AVISO DE PLACAS)
  * Localização: caminhoneiro/app/cadastro/page.tsx
- * Tecnologias: Next.js (App Router), React, TypeScript, Styled JSX
- * Descrição: Formulário de registo com máscara e validação estrita para
- *            Data de Nascimento no formato DD/MM/AAAA.
+ * Tecnologias: Next.js (App Router), React, TypeScript
+ * Descrição: Formulário com validação estrita para placas, impedindo a inserção
+ *            de dados bancários, marcas ou telefones no campo de veículos.
  * ============================================================================
  */
 
@@ -38,15 +38,12 @@ export default function CadastroCaminhoneiroPage() {
    * MÁSCARA AUTOMÁTICA OBRIGATÓRIA PARA DATA DE NASCIMENTO (DD/MM/AAAA)
    */
   const handleDataNascimentoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Remove qualquer caractere que não seja número
     let valor = e.target.value.replace(/\D/g, '');
 
-    // Limita a 8 dígitos numéricos (DDMMAAAA)
     if (valor.length > 8) {
       valor = valor.slice(0, 8);
     }
 
-    // Intercala as barras automaticamente
     if (valor.length > 4) {
       valor = `${valor.slice(0, 2)}/${valor.slice(2, 4)}/${valor.slice(4)}`;
     } else if (valor.length > 2) {
@@ -54,6 +51,17 @@ export default function CadastroCaminhoneiroPage() {
     }
 
     setDataNascimento(valor);
+  };
+
+  /**
+   * VALIDAÇÃO STRICT DE FORMATO DE PLACA (MERCUSUL E TRADICIONAL)
+   * Placa tradicional: ABC1234
+   * Placa Mercosul: ABC1D23
+   */
+  const validarPlacaIndividual = (placa: string) => {
+    const placaLimpa = placa.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const regexPlaca = /^[A-Z]{3}[0-9]{1}[A-Z0-9]{1}[0-9]{2}$/;
+    return regexPlaca.test(placaLimpa);
   };
 
   // Envio do formulário de registo para o backend
@@ -65,24 +73,36 @@ export default function CadastroCaminhoneiroPage() {
       return;
     }
 
-    // Validação estrita do formato de Data de Nascimento (DD/MM/AAAA)
+    // Validação de formato da Data de Nascimento (DD/MM/AAAA)
     const dataLimpa = dataNascimento.trim();
     if (dataLimpa && !/^\d{2}\/\d{2}\/\d{4}$/.test(dataLimpa)) {
       setMensagemStatus('⚠️ A Data de Nascimento precisa ser no formato completo DD/MM/AAAA (ex: 01/09/2002).');
       return;
     }
 
+    // TRAVA E TRATAMENTO DE PLACAS
+    const listaBruta = placasTexto
+      .split(',')
+      .map((p) => p.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
+      .filter((p) => p !== '');
+
+    if (listaBruta.length === 0) {
+      setMensagemStatus('⚠️ Informe ao menos uma placa válida.');
+      return;
+    }
+
+    // Verifica se alguma placa não bate com o padrão
+    const placasInvalidas = listaBruta.filter((p) => !validarPlacaIndividual(p));
+
+    if (placasInvalidas.length > 0) {
+      setMensagemStatus(`⚠️ A placa "${placasInvalidas[0]}" é inválida! DIGITE APENAS A PLACA (Ex: ABC1D23 ou XYZ9876). Não coloque nomes, dados de conta ou telefone neste campo.`);
+      return;
+    }
+
     setCarregando(true);
     setMensagemStatus('⏳ A criar o seu registo no sistema...');
 
-    // Limpa pontos e hífen do CPF para enviar apenas os dígitos
     const cpfLimpo = cpf.replace(/\D/g, '');
-
-    // Converte a string de placas separadas por vírgula num array de maiúsculas
-    const listaPlacas = placasTexto
-      .split(',')
-      .map((p) => p.trim().toUpperCase())
-      .filter((p) => p !== '');
 
     const payload = {
       nome: nome.trim(),
@@ -92,7 +112,7 @@ export default function CadastroCaminhoneiroPage() {
       pis: pis.trim(),
       dataNascimento: dataLimpa,
       pix: pix.trim(),
-      placas: listaPlacas,
+      placas: listaBruta,
       senha,
     };
 
@@ -136,13 +156,11 @@ export default function CadastroCaminhoneiroPage() {
   return (
     <div style={estilos.containerGeral}>
       
-      {/* REGRAS RESPONSIVAS DE LAYOUT PARA DISPOSITIVOS MÓVEIS */}
       <style jsx global>{`
         * {
           box-sizing: border-box;
         }
 
-        /* AJUSTES PARA TELEMÓVEL / CELULAR (Ecrãs até 640px) */
         @media (max-width: 640px) {
           .card-elevado-cadastro {
             padding: 1.5rem 1rem !important;
@@ -168,19 +186,16 @@ export default function CadastroCaminhoneiroPage() {
         }
       `}</style>
 
-      {/* CARD PRINCIPAL ELEVADO */}
       <div className="card-elevado-cadastro" style={estilos.cardElevado}>
         
-        {/* CABEÇALHO DO CARD */}
         <div style={estilos.cabecalho}>
-          <div style={estilos.badgePortal}>NOVO REGISTO • Proprietario caminhão</div>
+          <div style={estilos.badgePortal}>NOVO REGISTO • Proprietário Caminhão</div>
           <h1 className="titulo-cadastro" style={estilos.tituloModal}>Crie a sua Conta</h1>
           <p className="subtitulo-cadastro" style={estilos.subtituloModal}>
             Preencha os seus dados para consultar minutas e extratos de frete
           </p>
         </div>
 
-        {/* ALERTA / MENSAGEM DE STATUS */}
         {mensagemStatus && (
           <div style={{
             ...estilos.caixaStatus,
@@ -192,7 +207,6 @@ export default function CadastroCaminhoneiroPage() {
           </div>
         )}
 
-        {/* FORMULÁRIO DE CADASTRO */}
         <form onSubmit={handleSubmit} style={{ marginTop: '1.25rem' }}>
           
           <div className="grid-form-cadastro" style={estilos.gridForm}>
@@ -247,7 +261,7 @@ export default function CadastroCaminhoneiroPage() {
               />
             </div>
 
-            {/* DATA DE NASCIMENTO (MÁSCARA DD/MM/AAAA APLICADA) */}
+            {/* DATA DE NASCIMENTO */}
             <div>
               <label style={estilos.label}>Data de Nascimento</label>
               <input
@@ -260,31 +274,43 @@ export default function CadastroCaminhoneiroPage() {
               />
             </div>
 
-            {/* CHAVE PIX */}
+            {/* CHAVE PIX / DADOS BANCÁRIOS */}
             <div className="campo-span-2" style={{ gridColumn: 'span 2' }}>
-              <label style={estilos.label}>Chave PIX / Dados Bancários</label>
+              <label style={estilos.label}>Chave PIX / Dados Bancários (OPCIONAL)</label>
               <input
                 type="text"
-                placeholder="Digite a chave PIX ou dados da conta"
+                placeholder="Digite a chave PIX ou conta bancária aqui"
                 value={pix}
                 onChange={(e) => setPix(e.target.value)}
                 style={estilos.inputSofisticado}
               />
             </div>
 
-            {/* PLACAS DOS CAMINHÕES */}
+            {/* AVISO EM DESTAQUE E CAMPO DE PLACAS */}
             <div className="campo-span-2" style={{ gridColumn: 'span 2' }}>
-              <label style={estilos.label}>Placas dos Caminhões *</label>
+              
+              {/* CAIXA DE ALERTA DE PREENCHIMENTO */}
+              <div style={estilos.caixaAlertaPlaca}>
+                <strong style={{ display: 'block', fontSize: '0.85rem', color: '#9a3412', marginBottom: '0.25rem' }}>
+                  🛑 ATENÇÃO AO PREENCHER AS PLACAS:
+                </strong>
+                <p style={{ margin: 0, fontSize: '0.8rem', color: '#c2410c', lineHeight: '1.4' }}>
+                  DIGITE <strong>SOMENTE AS PLACAS DOS VEÍCULOS</strong>. SE TIVER MAIS DE UMA, SEPARE POR VÍRGULA.<br />
+                  ❌ <strong>NÃO</strong> DIGITE TELEFONES, BANCOS OU MODELOS DE CAMINHÃO NESTE CAMPO.
+                </p>
+              </div>
+
+              <label style={estilos.label}>Placas dos Veículos *</label>
               <input
                 type="text"
                 required
-                placeholder="Ex: ABC1D23, XYZ9876 (Separe por vírgula)"
+                placeholder="EXEMPLO: ABC1D23, XYZ9876"
                 value={placasTexto}
-                onChange={(e) => setPlacasTexto(e.target.value)}
-                style={estilos.inputSofisticado}
+                onChange={(e) => setPlacasTexto(e.target.value.toUpperCase())}
+                style={{ ...estilos.inputSofisticado, border: '2px solid #f97316', backgroundColor: '#fff7ed' }}
               />
               <span style={{ fontSize: '0.75rem', color: '#64748b', display: 'block', marginTop: '0.35rem' }}>
-                💡 As minutas destas placas serão associadas automaticamente.
+                💡 Formatos aceitos: ABC1D23 (Mercosul) ou ABC1234 (Padrão Antigo).
               </span>
             </div>
 
@@ -303,13 +329,11 @@ export default function CadastroCaminhoneiroPage() {
 
           </div>
 
-          {/* BOTÃO DE REGISTO */}
           <button type="submit" disabled={carregando} style={estilos.botaoPrincipal}>
             {carregando ? '⏳ A criar registo...' : '💾 Finalizar Registo'}
           </button>
         </form>
 
-        {/* RODAPÉ DO CARD */}
         <div style={estilos.rodapeCard}>
           <span style={{ color: '#64748b' }}>Já tem uma conta? </span>
           <Link href="/" style={estilos.linkLogin}>
@@ -378,6 +402,14 @@ const estilos: { [key: string]: React.CSSProperties } = {
     marginTop: '1.25rem',
     textAlign: 'center',
     border: '1px solid',
+  },
+  caixaAlertaPlaca: {
+    backgroundColor: '#fff7ed',
+    border: '1px solid #ffedd5',
+    borderLeft: '4px solid #f97316',
+    padding: '0.75rem',
+    borderRadius: '8px',
+    marginBottom: '0.5rem',
   },
   gridForm: {
     display: 'grid',
