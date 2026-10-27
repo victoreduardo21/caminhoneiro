@@ -2,12 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (SUPORTE COMPLETO A AUTENTICAÇÃO E JSON)
+ * TELA: MINUTAS DO CAMINHONEIRO (RESILIENTE A ROTAS /API E COLD START)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Realiza chamadas à API incluindo o Token do motorista gerado no
- *            login e trata adequadamente as respostas em JSON e erros HTTP.
+ * Descrição: Resolve o carregamento de minutas com suporte a rotas /importacao,
+ *            /api/importacao e tratamento de respostas HTTP do Render.
  * ============================================================================
  */
 
@@ -38,7 +38,7 @@ interface MinutaMotorista {
 }
 
 export default function MinutasCaminhoneiroPage() {
-  // DECLARAÇÃO DA URL DA API EXACTAMENTE IGUAL À TELA DE LOGIN
+  // DECLARAÇÃO DA URL DA API
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
@@ -104,7 +104,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * BUSCA DAS MINUTAS NO BACKEND INCLUINDO O TOKEN DE AUTENTICAÇÃO
+   * BUSCA DAS MINUTAS NO BACKEND COM FALLBACK DE ROTAS
    */
   const carregarMinutasDoMotorista = useCallback(async (placaBusca: string) => {
     if (!placaBusca || placaBusca.trim() === '') {
@@ -115,67 +115,69 @@ export default function MinutasCaminhoneiroPage() {
     setCarregando(true);
     setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
 
-    try {
-      const baseUrl = apiUrl.replace(/\/$/, '');
-      const endpoint = `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`;
+    const baseUrl = apiUrl.replace(/\/$/, '');
+    const token = localStorage.getItem('token_motorista') || 
+                  localStorage.getItem('tokenCaminhoneiro') || 
+                  localStorage.getItem('token') || '';
 
-      // Recupera o token guardado no momento do Login
-      const token = localStorage.getItem('token_motorista') || 
-                    localStorage.getItem('tokenCaminhoneiro') || 
-                    localStorage.getItem('token') || '';
+    const headers: Record<string, string> = {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    };
 
-      const headers: Record<string, string> = {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-      };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
 
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
+    // Lista de rotas possíveis suportadas no backend
+    const rotasParaTestar = [
+      `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
+      `${baseUrl}/api/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
+      `${baseUrl}/caminhoneiros/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`
+    ];
 
-      const resposta = await fetch(endpoint, { method: 'GET', headers });
+    let sucessoConsulta = false;
 
-      const contentType = resposta.headers.get('content-type');
-      
-      // Se a resposta não for JSON (ex: servidor Render em standby ou erro HTML)
-      if (!contentType || !contentType.includes('application/json')) {
-        if (resposta.status === 401) {
-          throw new Error('Sessão expirada. Por favor, faça login novamente.');
-        }
+    for (const endpoint of rotasParaTestar) {
+      try {
+        const resposta = await fetch(endpoint, { method: 'GET', headers });
+
         if (resposta.status === 404) {
-          throw new Error('Rota de minutas não encontrada no servidor backend.');
+          continue; // Tenta o próximo padrão de rota se retornar 404
         }
-        throw new Error(`O servidor (${baseUrl}) está a inicializar ou devolveu uma resposta inválida. Tente novamente em alguns segundos.`);
-      }
 
-      const resultado = await resposta.json();
-
-      if (resposta.ok && (resultado.sucesso || Array.isArray(resultado.dados) || Array.isArray(resultado))) {
-        const dadosMinutas: MinutaMotorista[] = resultado.dados || (Array.isArray(resultado) ? resultado : []);
-        setMinutas(dadosMinutas);
-        calcularResumoFinanceiro(dadosMinutas);
-
-        if (dadosMinutas.length === 0) {
-          setMensagemStatus(`ℹ️ Nenhuma minuta encontrada para a placa ${placaBusca}.`);
-        } else {
-          setMensagemStatus(`✅ ${dadosMinutas.length} viagem(ns) encontrada(s) para a placa ${placaBusca}.`);
+        const contentType = resposta.headers.get('content-type');
+        if (!contentType || !contentType.includes('application/json')) {
+          continue;
         }
-      } else {
-        setMensagemStatus(`⚠️ ${resultado.mensagem || 'Erro ao consultar a base de dados.'}`);
+
+        const resultado = await resposta.json();
+
+        if (resposta.ok && (resultado.sucesso || Array.isArray(resultado.dados) || Array.isArray(resultado))) {
+          const dadosMinutas: MinutaMotorista[] = resultado.dados || (Array.isArray(resultado) ? resultado : []);
+          setMinutas(dadosMinutas);
+          calcularResumoFinanceiro(dadosMinutas);
+
+          if (dadosMinutas.length === 0) {
+            setMensagemStatus(`ℹ️ Nenhuma minuta encontrada para a placa ${placaBusca}.`);
+          } else {
+            setMensagemStatus(`✅ ${dadosMinutas.length} viagem(ns) encontrada(s) para a placa ${placaBusca}.`);
+          }
+          sucessoConsulta = true;
+          break;
+        }
+      } catch (e) {
+        console.warn(`Tentativa de conexão falhou para: ${endpoint}`);
       }
-    } catch (erro: any) {
-      console.error('❌ Erro na conexão com a API:', erro.message);
+    }
+
+    if (!sucessoConsulta) {
       setMinutas([]);
       calcularResumoFinanceiro([]);
-
-      if (erro.message && erro.message.includes('Failed to fetch')) {
-        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${apiUrl}). Verifique o status do servidor.`);
-      } else {
-        setMensagemStatus(`❌ ${erro.message || 'Erro ao conectar à API.'}`);
-      }
-    } finally {
-      setCarregando(false);
+      setMensagemStatus(`❌ Não foi possível carregar as minutas da API (${baseUrl}). Verifique a conexão do servidor backend.`);
     }
+
+    setCarregando(false);
   }, [apiUrl]);
 
   useEffect(() => {
