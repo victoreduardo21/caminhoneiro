@@ -2,12 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (SUPORTE COMPLETO A AMBIENTE WEB VIA ENV)
+ * TELA: MINUTAS DO CAMINHONEIRO (SUPORTE SIMPLIFICADO A VARIÁVEL DE AMBIENTE)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Resolve a URL da API utilizando estritamente a variável de
- *            ambiente NEXT_PUBLIC_API_URL sem depender de localhost na web.
+ * Descrição: Utiliza a constante apiUrl via process.env.NEXT_PUBLIC_API_URL
+ *            com fallback padronizado para http://localhost:3001.
  * ============================================================================
  */
 
@@ -38,6 +38,9 @@ interface MinutaMotorista {
 }
 
 export default function MinutasCaminhoneiroPage() {
+  // DECLARAÇÃO DA URL DA API EXACTAMENTE COMO SOLICITADO
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
   const [placaSelecionada, setPlacaSelecionada] = useState<string>('');
   
@@ -59,32 +62,7 @@ export default function MinutasCaminhoneiroPage() {
   });
 
   /**
-   * RESOLUÇÃO DA URL DA API VIA VARIÁVEL DE AMBIENTE
-   * - Produção/Web: Usa obrigatoriamente NEXT_PUBLIC_API_URL
-   * - Desenvolvimento Local: Usa http://localhost:3001
-   */
-  const obterUrlApi = useCallback(() => {
-    const envUrl = process.env.NEXT_PUBLIC_API_URL;
-    
-    // 1. Prioridade absoluta para a variável de ambiente configurada
-    if (envUrl && envUrl.trim() !== '') {
-      return envUrl.replace(/\/$/, '');
-    }
-
-    // 2. Fallback de segurança apenas se estiver rodando localmente em desenvolvimento
-    if (typeof window !== 'undefined') {
-      const hostname = window.location.hostname;
-      if (hostname === 'localhost' || hostname === '127.0.0.1') {
-        return 'http://localhost:3001';
-      }
-    }
-
-    // 3. Caso esteja na Web sem a variável configurada
-    return '';
-  }, []);
-
-  /**
-   * CÁLCULO DO RESUMO FINANCEIRO DOS CARDS
+   * CÁLCULO DO RESUMO FINANCEIRO DOS CARDS DE TOPO
    */
   const calcularResumoFinanceiro = (lista: MinutaMotorista[]) => {
     let liqPendente = 0, brtPendente = 0, dslPendente = 0, qPendente = 0;
@@ -126,7 +104,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * BUSCA DAS MINUTAS NO BACKEND
+   * BUSCA DAS MINUTAS NO BACKEND UTILIZANDO A CONSTANTE apiUrl
    */
   const carregarMinutasDoMotorista = useCallback(async (placaBusca: string) => {
     if (!placaBusca || placaBusca.trim() === '') {
@@ -134,18 +112,11 @@ export default function MinutasCaminhoneiroPage() {
       return;
     }
 
-    const baseUrl = obterUrlApi();
-
-    // Verificação de segurança para ambiente Web sem variável de ambiente
-    if (!baseUrl) {
-      setMensagemStatus('❌ A variável de ambiente NEXT_PUBLIC_API_URL não está definida na hospedagem Web.');
-      return;
-    }
-
     setCarregando(true);
     setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
 
     try {
+      const baseUrl = apiUrl.replace(/\/$/, '');
       const endpoint = `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`;
 
       const resposta = await fetch(endpoint, {
@@ -161,7 +132,7 @@ export default function MinutasCaminhoneiroPage() {
       try {
         resultado = JSON.parse(textoResposta);
       } catch (e) {
-        throw new Error(`O servidor em (${baseUrl}) não retornou um JSON válido. Verifique se a URL do backend está correta.`);
+        throw new Error(`A API (${baseUrl}) não retornou um JSON válido. Verifique se o endereço da API nas variáveis de ambiente está correto.`);
       }
 
       if (resposta.ok && resultado.sucesso) {
@@ -183,14 +154,14 @@ export default function MinutasCaminhoneiroPage() {
       calcularResumoFinanceiro([]);
 
       if (erro.message && erro.message.includes('Failed to fetch')) {
-        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${baseUrl}). Verifique se a API na nuvem está ativa.`);
+        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${apiUrl}). Verifique o status da API.`);
       } else {
         setMensagemStatus(`❌ ${erro.message || 'Erro ao conectar à API.'}`);
       }
     } finally {
       setCarregando(false);
     }
-  }, [obterUrlApi]);
+  }, [apiUrl]);
 
   useEffect(() => {
     const dadosSalvos = localStorage.getItem('motorista') || localStorage.getItem('usuario') || localStorage.getItem('user');
@@ -255,7 +226,7 @@ export default function MinutasCaminhoneiroPage() {
   });
 
   /**
-   * RELATÓRIO PDF COM VALOR BRUTO E DESCONTO DE DIESEL INCLUÍDOS
+   * RELATÓRIO PDF COM VALOR BRUTO E DESCONTO DE DIESEL
    */
   const handleBaixarPDF = () => {
     try {
