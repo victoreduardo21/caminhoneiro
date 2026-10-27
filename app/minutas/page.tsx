@@ -2,12 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (SUPORTE SIMPLIFICADO A VARIÁVEL DE AMBIENTE)
+ * TELA: MINUTAS DO CAMINHONEIRO (RESILIENT AO COLD START DO RENDER)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Utiliza a constante apiUrl via process.env.NEXT_PUBLIC_API_URL
- *            com fallback padronizado para http://localhost:3001.
+ * Descrição: Resolve a conexão com a API e trata respostas de erro HTML
+ *            quando o servidor no Render está a ser inicializado.
  * ============================================================================
  */
 
@@ -38,7 +38,7 @@ interface MinutaMotorista {
 }
 
 export default function MinutasCaminhoneiroPage() {
-  // DECLARAÇÃO DA URL DA API EXACTAMENTE COMO SOLICITADO
+  // DECLARAÇÃO DA URL DA API
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
@@ -104,22 +104,27 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * BUSCA DAS MINUTAS NO BACKEND UTILIZANDO A CONSTANTE apiUrl
+   * BUSCA DAS MINUTAS NO BACKEND COM TRATAMENTO DE ERROS DO RENDER
    */
-  const carregarMinutasDoMotorista = useCallback(async (placaBusca: string) => {
+  const carregarMinutasDoMotorista = useCallback(async (placaBusca: string, tentativa = 1) => {
     if (!placaBusca || placaBusca.trim() === '') {
       setMensagemStatus('⚠️ Nenhuma placa selecionada para consulta.');
       return;
     }
 
     setCarregando(true);
-    setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
+    if (tentativa === 1) {
+      setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
+    } else {
+      setMensagemStatus(`⏳ O servidor está a acordar (tentativa ${tentativa}/2)... Por favor aguarde alguns segundos.`);
+    }
 
     try {
       const baseUrl = apiUrl.replace(/\/$/, '');
       const endpoint = `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`;
 
       const resposta = await fetch(endpoint, {
+        method: 'GET',
         headers: {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
@@ -132,7 +137,16 @@ export default function MinutasCaminhoneiroPage() {
       try {
         resultado = JSON.parse(textoResposta);
       } catch (e) {
-        throw new Error(`A API (${baseUrl}) não retornou um JSON válido. Verifique se o endereço da API nas variáveis de ambiente está correto.`);
+        // Se a primeira tentativa retornar HTML, é o Render a acorda do modo de hibernação
+        if (tentativa === 1) {
+          console.warn('⚠️ A API retornou HTML (possível inicialização do Render). Tentando novamente em 4 segundos...');
+          setTimeout(() => {
+            carregarMinutasDoMotorista(placaBusca, 2);
+          }, 4000);
+          return;
+        }
+
+        throw new Error(`O servidor (${baseUrl}) não retornou um JSON válido. Verifique se o backend está a rodar e se a base de dados na nuvem está conectada.`);
       }
 
       if (resposta.ok && resultado.sucesso) {
@@ -154,12 +168,14 @@ export default function MinutasCaminhoneiroPage() {
       calcularResumoFinanceiro([]);
 
       if (erro.message && erro.message.includes('Failed to fetch')) {
-        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${apiUrl}). Verifique o status da API.`);
+        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${apiUrl}). O servidor pode estar offline.`);
       } else {
         setMensagemStatus(`❌ ${erro.message || 'Erro ao conectar à API.'}`);
       }
     } finally {
-      setCarregando(false);
+      if (tentativa !== 1 || !mensagemStatus.includes('acordar')) {
+        setCarregando(false);
+      }
     }
   }, [apiUrl]);
 
