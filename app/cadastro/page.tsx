@@ -2,17 +2,22 @@
 
 /**
  * ============================================================================
- * PORTAL DO CAMINHONEIRO - TELA DE CADASTRO (COM TRAVA E AVISO DE PLACAS)
+ * PORTAL DO CAMINHONEIRO - TELA DE CADASTRO (SINCRONIZADA COM O BACKEND)
  * Localização: caminhoneiro/app/cadastro/page.tsx
  * Tecnologias: Next.js (App Router), React, TypeScript
- * Descrição: Formulário com validação estrita para placas, impedindo a inserção
- *            de dados bancários, marcas ou telefones no campo de veículos.
+ * Descrição: Envia a lista de veículos no formato exato esperado pelo backend:
+ *            veiculos: [{ placa: string, chavePix: string }]
  * ============================================================================
  */
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+
+interface VeiculoItem {
+  placa: string;
+  chavePix: string;
+}
 
 export default function CadastroCaminhoneiroPage() {
   const router = useRouter();
@@ -24,9 +29,13 @@ export default function CadastroCaminhoneiroPage() {
   const [contato, setContato] = useState('');
   const [pis, setPis] = useState('');
   const [dataNascimento, setDataNascimento] = useState('');
-  const [pix, setPix] = useState('');
-  const [placasTexto, setPlacasTexto] = useState('');
+  const [pixGeral, setPixGeral] = useState('');
   const [senha, setSenha] = useState('');
+
+  // Lista dinâmica de veículos (Placa + PIX individual por caminhão)
+  const [listaVeiculos, setListaVeiculos] = useState<VeiculoItem[]>([
+    { placa: '', chavePix: '' }
+  ]);
 
   const [carregando, setCarregando] = useState(false);
   const [mensagemStatus, setMensagemStatus] = useState('');
@@ -54,22 +63,41 @@ export default function CadastroCaminhoneiroPage() {
   };
 
   /**
-   * VALIDAÇÃO STRICT DE FORMATO DE PLACA (MERCUSUL E TRADICIONAL)
-   * Placa tradicional: ABC1234
-   * Placa Mercosul: ABC1D23
+   * VALIDAÇÃO DE FORMATO DE PLACA (MERCOSUL E TRADICIONAL)
    */
   const validarPlacaIndividual = (placa: string) => {
-    const placaLimpa = placa.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const placaLimpa = String(placa || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
     const regexPlaca = /^[A-Z]{3}[0-9]{1}[A-Z0-9]{1}[0-9]{2}$/;
     return regexPlaca.test(placaLimpa);
   };
 
-  // Envio do formulário de registo para o backend
+  // Manipulação da lista dinâmica de veículos
+  const handleAdicionarVeiculo = () => {
+    setListaVeiculos([...listaVeiculos, { placa: '', chavePix: pixGeral }]);
+  };
+
+  const handleRemoverVeiculo = (index: number) => {
+    if (listaVeiculos.length === 1) {
+      setListaVeiculos([{ placa: '', chavePix: '' }]);
+      return;
+    }
+    const novaLista = [...listaVeiculos];
+    novaLista.splice(index, 1);
+    setListaVeiculos(novaLista);
+  };
+
+  const handleAlterarVeiculo = (index: number, campo: 'placa' | 'chavePix', valor: string) => {
+    const novaLista = [...listaVeiculos];
+    novaLista[index][campo] = campo === 'placa' ? String(valor || '').toUpperCase() : valor;
+    setListaVeiculos(novaLista);
+  };
+
+  // Envio do formulário para o backend
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!nome || !cpf || !senha || !placasTexto) {
-      setMensagemStatus('⚠️ Preencha os campos obrigatórios (Nome, CPF, Placas e Senha).');
+    if (!nome || !cpf || !senha) {
+      setMensagemStatus('⚠️ Preencha os campos obrigatórios (Nome, CPF e Senha).');
       return;
     }
 
@@ -80,39 +108,49 @@ export default function CadastroCaminhoneiroPage() {
       return;
     }
 
-    // TRAVA E TRATAMENTO DE PLACAS
-    const listaBruta = placasTexto
-      .split(',')
-      .map((p) => p.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
-      .filter((p) => p !== '');
+    // MONTAGEM DEFENSIVA DA LISTA DE VEÍCULOS
+    const veiculosTratados = listaVeiculos
+      .map((v) => {
+        const pClean = String(v?.placa || '').replace(/[^A-Z0-9]/gi, '').toUpperCase().trim();
+        const pixClean = String(v?.chavePix || '').trim() || String(pixGeral || '').trim();
+        return {
+          placa: pClean,
+          chavePix: pixClean,
+        };
+      })
+      .filter((v) => v.placa !== '');
 
-    if (listaBruta.length === 0) {
-      setMensagemStatus('⚠️ Informe ao menos uma placa válida.');
+    if (veiculosTratados.length === 0) {
+      setMensagemStatus('⚠️ Informe ao menos uma placa de veículo válida.');
       return;
     }
 
-    // Verifica se alguma placa não bate com o padrão
-    const placasInvalidas = listaBruta.filter((p) => !validarPlacaIndividual(p));
-
+    // Validar placas
+    const placasInvalidas = veiculosTratados.filter((v) => !validarPlacaIndividual(v.placa));
     if (placasInvalidas.length > 0) {
-      setMensagemStatus(`⚠️ A placa "${placasInvalidas[0]}" é inválida! DIGITE APENAS A PLACA (Ex: ABC1D23 ou XYZ9876). Não coloque nomes, dados de conta ou telefone neste campo.`);
+      setMensagemStatus(`⚠️ A placa "${placasInvalidas[0].placa}" é inválida! Digite apenas a placa (ex: ABC1D23 ou XYZ9876).`);
       return;
     }
+
+    const listaPlacasSimples = Array.from(new Set(veiculosTratados.map((v) => v.placa)));
 
     setCarregando(true);
     setMensagemStatus('⏳ A criar o seu registo no sistema...');
 
     const cpfLimpo = cpf.replace(/\D/g, '');
 
+    // Payload idêntico ao modelo Mongoose (Caminhoneiro.js)
     const payload = {
       nome: nome.trim(),
       cpf: cpfLimpo,
-      whatsapp: whatsapp || contato,
-      contato: contato || whatsapp,
+      whatsapp: whatsapp || contato || '',
+      contato: contato || whatsapp || '',
       pis: pis.trim(),
       dataNascimento: dataLimpa,
-      pix: pix.trim(),
-      placas: listaBruta,
+      pix: pixGeral.trim(),
+      placa: listaPlacasSimples[0] || '',
+      placas: listaPlacasSimples,
+      veiculos: veiculosTratados,
       senha,
     };
 
@@ -274,41 +312,83 @@ export default function CadastroCaminhoneiroPage() {
               />
             </div>
 
-            {/* CHAVE PIX / DADOS BANCÁRIOS */}
+            {/* CHAVE PIX GERAL */}
             <div className="campo-span-2" style={{ gridColumn: 'span 2' }}>
-              <label style={estilos.label}>Chave PIX / Dados Bancários (OPCIONAL)</label>
+              <label style={estilos.label}>Chave PIX Geral / Padrão (OPCIONAL)</label>
               <input
                 type="text"
-                placeholder="Digite a chave PIX ou conta bancária aqui"
-                value={pix}
-                onChange={(e) => setPix(e.target.value)}
+                placeholder="Digite a chave PIX padrão"
+                value={pixGeral}
+                onChange={(e) => setPixGeral(e.target.value)}
                 style={estilos.inputSofisticado}
               />
             </div>
 
-            {/* AVISO EM DESTAQUE E CAMPO DE PLACAS */}
-            <div className="campo-span-2" style={{ gridColumn: 'span 2' }}>
-              
-              {/* CAIXA DE ALERTA DE PREENCHIMENTO */}
-              <div style={estilos.caixaAlertaPlaca}>
-                <strong style={{ display: 'block', fontSize: '0.85rem', color: '#9a3412', marginBottom: '0.25rem' }}>
-                  🛑 ATENÇÃO AO PREENCHER AS PLACAS:
+            {/* SESSÃO DINÂMICA DE VEÍCULOS E PLACAS */}
+            <div className="campo-span-2" style={{ gridColumn: 'span 2', backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <strong style={{ fontSize: '0.8rem', color: '#0f172a', textTransform: 'uppercase' }}>
+                  🚚 Veículos e Placas *
                 </strong>
-                <p style={{ margin: 0, fontSize: '0.8rem', color: '#c2410c', lineHeight: '1.4' }}>
-                  DIGITE <strong>SOMENTE AS PLACAS DOS VEÍCULOS</strong>. SE TIVER MAIS DE UMA, SEPARE POR VÍRGULA.<br />
-                  ❌ <strong>NÃO</strong> DIGITE TELEFONES, BANCOS OU MODELOS DE CAMINHÃO NESTE CAMPO.
-                </p>
+                <button
+                  type="button"
+                  onClick={handleAdicionarVeiculo}
+                  style={{
+                    backgroundColor: '#eff6ff',
+                    color: '#2563eb',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '6px',
+                    padding: '0.35rem 0.65rem',
+                    fontWeight: '700',
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ➕ Adicionar Caminhão
+                </button>
               </div>
 
-              <label style={estilos.label}>Placas dos Veículos *</label>
-              <input
-                type="text"
-                required
-                placeholder="EXEMPLO: ABC1D23, XYZ9876"
-                value={placasTexto}
-                onChange={(e) => setPlacasTexto(e.target.value.toUpperCase())}
-                style={{ ...estilos.inputSofisticado, border: '2px solid #f97316', backgroundColor: '#fff7ed' }}
-              />
+              {listaVeiculos.map((v, index) => (
+                <div key={index} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ flex: 1 }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Placa (ex: ABC1D23)"
+                      value={v.placa}
+                      onChange={(e) => handleAlterarVeiculo(index, 'placa', e.target.value)}
+                      style={estilos.inputSofisticado}
+                    />
+                  </div>
+
+                  <div style={{ flex: 1.5 }}>
+                    <input
+                      type="text"
+                      placeholder="PIX específico desta placa"
+                      value={v.chavePix}
+                      onChange={(e) => handleAlterarVeiculo(index, 'chavePix', e.target.value)}
+                      style={estilos.inputSofisticado}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoverVeiculo(index)}
+                    style={{
+                      backgroundColor: '#fef2f2',
+                      color: '#dc2626',
+                      border: '1px solid #fecaca',
+                      borderRadius: '6px',
+                      padding: '0.6rem 0.75rem',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                    }}
+                    title="Remover veículo"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              ))}
               <span style={{ fontSize: '0.75rem', color: '#64748b', display: 'block', marginTop: '0.35rem' }}>
                 💡 Formatos aceitos: ABC1D23 (Mercosul) ou ABC1234 (Padrão Antigo).
               </span>
@@ -402,14 +482,6 @@ const estilos: { [key: string]: React.CSSProperties } = {
     marginTop: '1.25rem',
     textAlign: 'center',
     border: '1px solid',
-  },
-  caixaAlertaPlaca: {
-    backgroundColor: '#fff7ed',
-    border: '1px solid #ffedd5',
-    borderLeft: '4px solid #f97316',
-    padding: '0.75rem',
-    borderRadius: '8px',
-    marginBottom: '0.5rem',
   },
   gridForm: {
     display: 'grid',

@@ -2,11 +2,11 @@
 
 /**
  * ============================================================================
- * PORTAL DO CAMINHONEIRO - TELA DE LOGIN (COM ESQUECI MINHA SENHA)
+ * PORTAL DO CAMINHONEIRO - TELA DE LOGIN (SUPORTE ROBUSTO A VEÍCULOS E SESSÃO)
  * Localização: caminhoneiro/app/page.tsx
  * Tecnologias: Next.js (App Router), React, TypeScript, CSS-in-JS Inline
- * Descrição: Formulário de login de motoristas com sanitização de CPF e
- *            opção para recuperação de senha.
+ * Descrição: Formulário de login de motoristas com sanitização de CPF,
+ *            armazenamento defensivo de sessão no localStorage e redirecionamento.
  * ============================================================================
  */
 
@@ -25,6 +25,27 @@ export default function LoginCaminhoneiroPage() {
 
   // ENDEREÇO DA API BACKEND
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
+  /**
+   * Máscara para formatar o CPF no campo de entrada (000.000.000-00)
+   */
+  const handleCpfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let valor = e.target.value.replace(/\D/g, '');
+
+    if (valor.length > 11) {
+      valor = valor.slice(0, 11);
+    }
+
+    if (valor.length > 9) {
+      valor = `${valor.slice(0, 3)}.${valor.slice(3, 6)}.${valor.slice(6, 9)}-${valor.slice(9)}`;
+    } else if (valor.length > 6) {
+      valor = `${valor.slice(0, 3)}.${valor.slice(3, 6)}.${valor.slice(6)}`;
+    } else if (valor.length > 3) {
+      valor = `${valor.slice(0, 3)}.${valor.slice(3)}`;
+    }
+
+    setCpf(valor);
+  };
 
   /**
    * Função para processar o envio do formulário de login
@@ -62,14 +83,43 @@ export default function LoginCaminhoneiroPage() {
         throw new Error(resultado.mensagem || 'CPF ou senha incorretos.');
       }
 
-      // Guarda os dados da sessão no localStorage
-      localStorage.setItem('token_motorista', resultado.token);
-      localStorage.setItem('tokenCaminhoneiro', resultado.token);
-      localStorage.setItem('token', resultado.token);
-      localStorage.setItem(
-        'motorista', 
-        JSON.stringify(resultado.motorista || resultado.dado || { nome: 'Motorista' })
-      );
+      // Extração flexível e defensiva dos dados do motorista vindos da API
+      const dadosBrutos = resultado.motorista || resultado.dados || resultado.dado || {};
+
+      // Mapeamento das placas
+      let listaPlacas: string[] = [];
+      if (Array.isArray(dadosBrutos.placas) && dadosBrutos.placas.length > 0) {
+        listaPlacas = dadosBrutos.placas;
+      } else if (dadosBrutos.placa) {
+        listaPlacas = [dadosBrutos.placa];
+      }
+
+      // Mapeamento dos veículos com PIX
+      let listaVeiculos = Array.isArray(dadosBrutos.veiculos) ? dadosBrutos.veiculos : [];
+      if (listaVeiculos.length === 0 && listaPlacas.length > 0) {
+        listaVeiculos = listaPlacas.map((p) => ({
+          placa: p,
+          chavePix: dadosBrutos.pix || '',
+        }));
+      }
+
+      // Estrutura normalizada do objeto de sessão
+      const objetoSessao = {
+        id: dadosBrutos.id || dadosBrutos._id || '',
+        nome: dadosBrutos.nome || 'Motorista',
+        cpf: dadosBrutos.cpf || cpfLimpo,
+        pix: dadosBrutos.pix || '',
+        placa: listaPlacas[0] || '',
+        placas: listaPlacas,
+        veiculos: listaVeiculos,
+      };
+
+      // Gravação segura de tokens e sessão no localStorage
+      const token = resultado.token || resultado.token_motorista || 'token_sessao_motorista';
+      localStorage.setItem('token_motorista', token);
+      localStorage.setItem('tokenCaminhoneiro', token);
+      localStorage.setItem('token', token);
+      localStorage.setItem('motorista', JSON.stringify(objetoSessao));
 
       setMensagemStatus('🎉 Acesso permitido! A redirecionar...');
       
@@ -121,9 +171,10 @@ export default function LoginCaminhoneiroPage() {
             <input
               type="text"
               required
+              maxLength={14}
               placeholder="000.000.000-00"
               value={cpf}
-              onChange={(e) => setCpf(e.target.value)}
+              onChange={handleCpfChange}
               style={estilos.inputSofisticado}
             />
           </div>
