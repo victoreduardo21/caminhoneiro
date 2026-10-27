@@ -2,12 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (CARDS COM VALOR BRUTO PRIMEIRO E LÍQUIDO A RECEBER)
+ * TELA: MINUTAS DO CAMINHONEIRO (SUPORTE COMPLETO A AMBIENTE WEB VIA ENV)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Exibe nos cards de topo o Valor Bruto primeiro, seguido pelo
- *            Líquido a Receber / Líquido Já Recebido.
+ * Descrição: Resolve a URL da API utilizando estritamente a variável de
+ *            ambiente NEXT_PUBLIC_API_URL sem depender de localhost na web.
  * ============================================================================
  */
 
@@ -59,20 +59,28 @@ export default function MinutasCaminhoneiroPage() {
   });
 
   /**
-   * RESOLUÇÃO DINÂMICA DA URL DA API
+   * RESOLUÇÃO DA URL DA API VIA VARIÁVEL DE AMBIENTE
+   * - Produção/Web: Usa obrigatoriamente NEXT_PUBLIC_API_URL
+   * - Desenvolvimento Local: Usa http://localhost:3001
    */
   const obterUrlApi = useCallback(() => {
     const envUrl = process.env.NEXT_PUBLIC_API_URL;
-    if (envUrl) return envUrl.replace(/\/$/, '');
+    
+    // 1. Prioridade absoluta para a variável de ambiente configurada
+    if (envUrl && envUrl.trim() !== '') {
+      return envUrl.replace(/\/$/, '');
+    }
 
+    // 2. Fallback de segurança apenas se estiver rodando localmente em desenvolvimento
     if (typeof window !== 'undefined') {
       const hostname = window.location.hostname;
-      if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
-        return `http://${hostname}:3001`;
+      if (hostname === 'localhost' || hostname === '127.0.0.1') {
+        return 'http://localhost:3001';
       }
     }
 
-    return 'http://localhost:3001';
+    // 3. Caso esteja na Web sem a variável configurada
+    return '';
   }, []);
 
   /**
@@ -126,21 +134,35 @@ export default function MinutasCaminhoneiroPage() {
       return;
     }
 
+    const baseUrl = obterUrlApi();
+
+    // Verificação de segurança para ambiente Web sem variável de ambiente
+    if (!baseUrl) {
+      setMensagemStatus('❌ A variável de ambiente NEXT_PUBLIC_API_URL não está definida na hospedagem Web.');
+      return;
+    }
+
     setCarregando(true);
     setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
 
     try {
-      const baseUrl = obterUrlApi();
       const endpoint = `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`;
 
-      const resposta = await fetch(endpoint);
-      const contentType = resposta.headers.get('content-type');
+      const resposta = await fetch(endpoint, {
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+      });
 
-      if (!contentType || !contentType.includes('application/json')) {
-        throw new Error(`A API não retornou um JSON válido. Verifique se o backend está a rodar na porta 3001.`);
+      const textoResposta = await resposta.text();
+      let resultado: any = {};
+
+      try {
+        resultado = JSON.parse(textoResposta);
+      } catch (e) {
+        throw new Error(`O servidor em (${baseUrl}) não retornou um JSON válido. Verifique se a URL do backend está correta.`);
       }
-
-      const resultado = await resposta.json();
 
       if (resposta.ok && resultado.sucesso) {
         const dadosMinutas: MinutaMotorista[] = resultado.dados || [];
@@ -161,7 +183,7 @@ export default function MinutasCaminhoneiroPage() {
       calcularResumoFinanceiro([]);
 
       if (erro.message && erro.message.includes('Failed to fetch')) {
-        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend. Verifique se a API está ligada.`);
+        setMensagemStatus(`❌ Não foi possível conectar ao servidor backend (${baseUrl}). Verifique se a API na nuvem está ativa.`);
       } else {
         setMensagemStatus(`❌ ${erro.message || 'Erro ao conectar à API.'}`);
       }
@@ -239,7 +261,6 @@ export default function MinutasCaminhoneiroPage() {
     try {
       const doc = new jsPDF();
 
-      // Cabeçalho
       doc.setFontSize(16);
       doc.setTextColor(15, 23, 42);
       doc.text('PORTAL DO MOTORISTA - LOGÍSTICA', 14, 18);
@@ -249,7 +270,6 @@ export default function MinutasCaminhoneiroPage() {
       doc.text(`Relatório de Extrato de Fretes - Veículo: ${placaSelecionada}`, 14, 25);
       doc.text(`Data de Emissão: ${new Date().toLocaleDateString('pt-BR')} - ${new Date().toLocaleTimeString('pt-BR')}`, 14, 31);
 
-      // Caixa de Resumo Financeiro no PDF
       doc.setFillColor(248, 250, 252);
       doc.rect(14, 36, 182, 24, 'F');
 
@@ -260,7 +280,6 @@ export default function MinutasCaminhoneiroPage() {
       doc.setTextColor(22, 101, 52);
       doc.text(`TOTAL JÁ RECEBIDO: Bruto: ${formatarMoeda(resumo.totalBrutoPago)} | Líquido Já Recebido: ${formatarMoeda(resumo.totalLiquidoPago)} (${resumo.qtdPagas} pagas)`, 18, 52);
 
-      // Dados Mapeados com Bruto e Diesel
       const dadosTabelaPDF = minutasFiltradas.map((m) => {
         const vBruto = Number(m.valorBruto || 0);
         const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
@@ -285,7 +304,6 @@ export default function MinutasCaminhoneiroPage() {
         ];
       });
 
-      // Tabela PDF com colunas reorganizadas
       autoTable(doc, {
         startY: 66,
         head: [['REF', 'Contêiner', 'Data Op.', 'Rota', 'Valor Bruto', 'Desc. Diesel', 'Valor Liq.', 'Data PGTO', 'Status']],
@@ -394,19 +412,16 @@ export default function MinutasCaminhoneiroPage() {
             fontSize: '0.85rem',
             fontWeight: '700',
             marginBottom: '1.25rem',
-            backgroundColor: mensagemStatus.includes('❌') ? '#fef2f2' : mensagemStatus.includes('✅') ? '#f0fdf4' : '#eff6ff',
-            color: mensagemStatus.includes('❌') ? '#991b1b' : mensagemStatus.includes('✅') ? '#166534' : '#1e40af',
+            backgroundColor: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#fef2f2' : mensagemStatus.includes('✅') ? '#f0fdf4' : '#eff6ff',
+            color: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#991b1b' : mensagemStatus.includes('✅') ? '#166534' : '#1e40af',
             border: '1px solid',
-            borderColor: mensagemStatus.includes('❌') ? '#fecaca' : mensagemStatus.includes('✅') ? '#bbf7d0' : '#bfdbfe',
+            borderColor: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#fecaca' : mensagemStatus.includes('✅') ? '#bbf7d0' : '#bfdbfe',
           }}>
             {mensagemStatus}
           </div>
         )}
 
-        {/* CARDS REORGANIZADOS: VALOR BRUTO EM PRIMEIRA COLUNA E LÍQUIDO A RECEBER À DIREITA */}
         <section style={estilos.gridTotais}>
-          
-          {/* CARD 1: PENDENTES (A RECEBER) */}
           <div style={estilos.cardKpiPendente}>
             <span style={estilos.tituloKpiPendente}>⏳ TOTAL A RECEBER (PENDENTES)</span>
             
@@ -433,7 +448,6 @@ export default function MinutasCaminhoneiroPage() {
             </span>
           </div>
 
-          {/* CARD 2: PAGOS (JÁ RECEBIDO) */}
           <div style={estilos.cardKpiPago}>
             <span style={estilos.tituloKpiPago}>✅ TOTAL JÁ RECEBIDO (PAGOS)</span>
             
@@ -460,7 +474,6 @@ export default function MinutasCaminhoneiroPage() {
             </span>
           </div>
 
-          {/* CARD 3: TOTAL DE VIAGENS */}
           <div style={estilos.cardKpi}>
             <span style={estilos.tituloKpi}>🚚 TOTAL DE VIAGENS</span>
             <p style={{ ...estilos.valorKpi, color: '#2563eb', margin: '0.5rem 0' }}>
@@ -473,7 +486,6 @@ export default function MinutasCaminhoneiroPage() {
 
         </section>
 
-        {/* ABAS DE FILTRO */}
         <div style={estilos.containerAbas}>
           <button
             onClick={() => setAbaAtiva('TODAS')}
@@ -495,7 +507,6 @@ export default function MinutasCaminhoneiroPage() {
           </button>
         </div>
 
-        {/* TABELA DE MINUTAS */}
         <section style={estilos.cardBoxTabela}>
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <table style={estilos.tabela}>
