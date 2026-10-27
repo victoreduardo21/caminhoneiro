@@ -2,16 +2,15 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (RESILIENTE A ROTAS /API E COLD START)
+ * TELA: MINUTAS DO CAMINHONEIRO (CORRIGIDO ERRO DE MAXIMUM UPDATE DEPTH)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Resolve o carregamento de minutas com suporte a rotas /importacao,
- *            /api/importacao e tratamento de respostas HTTP do Render.
+ * Descrição: Resolve o loop infinito usando useMemo para calculo de resumo e filtros.
  * ============================================================================
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Navbar from '../components/Navbar';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -38,37 +37,56 @@ interface MinutaMotorista {
 }
 
 export default function MinutasCaminhoneiroPage() {
-  // DECLARAÇÃO DA URL DA API
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
   const [placaSelecionada, setPlacaSelecionada] = useState<string>('');
   
+  // ESTADOS DE FILTRO POR DATA E ABAS
+  const [dataInicio, setDataInicio] = useState<string>('');
+  const [dataFim, setDataFim] = useState<string>('');
+
   const [minutas, setMinutas] = useState<MinutaMotorista[]>([]);
   const [abaAtiva, setAbaAtiva] = useState<'TODAS' | 'PENDENTE' | 'PAGO'>('TODAS');
   const [carregando, setCarregando] = useState(false);
   const [mensagemStatus, setMensagemStatus] = useState('');
 
-  const [resumo, setResumo] = useState({
-    totalLiquidoPendente: 0,
-    totalBrutoPendente: 0,
-    totalDieselPendente: 0,
-    totalLiquidoPago: 0,
-    totalBrutoPago: 0,
-    totalDieselPago: 0,
-    qtdPendentes: 0,
-    qtdPagas: 0,
-    totalMinutas: 0,
-  });
+  /**
+   * 1. FILTRAGEM COM USEMEMO (EVITA RE-RENDER LOOP)
+   */
+  const minutasFiltradas = useMemo(() => {
+    return minutas.filter((item) => {
+      // Filtro de Abas
+      if (abaAtiva === 'PENDENTE' && item.statusPagamento !== 'PENDENTE') return false;
+      if (abaAtiva === 'PAGO' && item.statusPagamento !== 'PAGO') return false;
+
+      // Filtro de Datas (Início / Fim)
+      const dataVerificar = item.statusPagamento === 'PAGO'
+        ? (item.dataPagamentoRealizado || item.dataPagamento || item.dataOp)
+        : item.dataOp;
+
+      if (!dataVerificar) return true;
+
+      const dataObj = new Date(dataVerificar);
+      if (isNaN(dataObj.getTime())) return true;
+
+      const strDataItem = dataObj.toISOString().split('T')[0];
+
+      if (dataInicio && strDataItem < dataInicio) return false;
+      if (dataFim && strDataItem > dataFim) return false;
+
+      return true;
+    });
+  }, [minutas, abaAtiva, dataInicio, dataFim]);
 
   /**
-   * CÁLCULO DO RESUMO FINANCEIRO DOS CARDS DE TOPO
+   * 2. CÁLCULO DOS KPIS COM USEMEMO (SEM USAR SETSTATE DENTRO DE USEEFFECT)
    */
-  const calcularResumoFinanceiro = (lista: MinutaMotorista[]) => {
+  const resumo = useMemo(() => {
     let liqPendente = 0, brtPendente = 0, dslPendente = 0, qPendente = 0;
     let liqPago = 0, brtPago = 0, dslPago = 0, qPago = 0;
 
-    lista.forEach((m) => {
+    minutasFiltradas.forEach((m) => {
       const vBruto = Number(m.valorBruto || 0);
       const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
       const vDiesel = Number(m.descontoDiesel || 0);
@@ -90,7 +108,7 @@ export default function MinutasCaminhoneiroPage() {
       }
     });
 
-    setResumo({
+    return {
       totalLiquidoPendente: liqPendente,
       totalBrutoPendente: brtPendente,
       totalDieselPendente: dslPendente,
@@ -99,12 +117,12 @@ export default function MinutasCaminhoneiroPage() {
       totalDieselPago: dslPago,
       qtdPendentes: qPendente,
       qtdPagas: qPago,
-      totalMinutas: lista.length,
-    });
-  };
+      totalMinutas: minutasFiltradas.length,
+    };
+  }, [minutasFiltradas]);
 
   /**
-   * BUSCA DAS MINUTAS NO BACKEND COM FALLBACK DE ROTAS
+   * BUSCA DAS MINUTAS NO BACKEND
    */
   const carregarMinutasDoMotorista = useCallback(async (placaBusca: string) => {
     if (!placaBusca || placaBusca.trim() === '') {
@@ -129,7 +147,6 @@ export default function MinutasCaminhoneiroPage() {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // Lista de rotas possíveis suportadas no backend
     const rotasParaTestar = [
       `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
       `${baseUrl}/api/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
@@ -142,21 +159,16 @@ export default function MinutasCaminhoneiroPage() {
       try {
         const resposta = await fetch(endpoint, { method: 'GET', headers });
 
-        if (resposta.status === 404) {
-          continue; // Tenta o próximo padrão de rota se retornar 404
-        }
+        if (resposta.status === 404) continue;
 
         const contentType = resposta.headers.get('content-type');
-        if (!contentType || !contentType.includes('application/json')) {
-          continue;
-        }
+        if (!contentType || !contentType.includes('application/json')) continue;
 
         const resultado = await resposta.json();
 
         if (resposta.ok && (resultado.sucesso || Array.isArray(resultado.dados) || Array.isArray(resultado))) {
           const dadosMinutas: MinutaMotorista[] = resultado.dados || (Array.isArray(resultado) ? resultado : []);
           setMinutas(dadosMinutas);
-          calcularResumoFinanceiro(dadosMinutas);
 
           if (dadosMinutas.length === 0) {
             setMensagemStatus(`ℹ️ Nenhuma minuta encontrada para a placa ${placaBusca}.`);
@@ -173,7 +185,6 @@ export default function MinutasCaminhoneiroPage() {
 
     if (!sucessoConsulta) {
       setMinutas([]);
-      calcularResumoFinanceiro([]);
       setMensagemStatus(`❌ Não foi possível carregar as minutas da API (${baseUrl}). Verifique a conexão do servidor backend.`);
     }
 
@@ -236,14 +247,13 @@ export default function MinutasCaminhoneiroPage() {
     }
   };
 
-  const minutasFiltradas = minutas.filter((item) => {
-    if (abaAtiva === 'PENDENTE') return item.statusPagamento === 'PENDENTE';
-    if (abaAtiva === 'PAGO') return item.statusPagamento === 'PAGO';
-    return true;
-  });
+  const limparFiltroDatas = () => {
+    setDataInicio('');
+    setDataFim('');
+  };
 
   /**
-   * RELATÓRIO PDF COM VALOR BRUTO E DESCONTO DE DIESEL INCLUÍDOS
+   * RELATÓRIO PDF
    */
   const handleBaixarPDF = () => {
     try {
@@ -256,7 +266,12 @@ export default function MinutasCaminhoneiroPage() {
       doc.setFontSize(10);
       doc.setTextColor(100, 116, 139);
       doc.text(`Relatório de Extrato de Fretes - Veículo: ${placaSelecionada}`, 14, 25);
-      doc.text(`Data de Emissão: ${new Date().toLocaleDateString('pt-BR')} - ${new Date().toLocaleTimeString('pt-BR')}`, 14, 31);
+      
+      const textoPeriodo = dataInicio || dataFim 
+        ? `Período Filtrado: ${dataInicio ? formatarData(dataInicio) : 'Início'} até ${dataFim ? formatarData(dataFim) : 'Hoje'}`
+        : 'Período: Todas as datas';
+
+      doc.text(`${textoPeriodo} | Emissão: ${new Date().toLocaleDateString('pt-BR')}`, 14, 31);
 
       doc.setFillColor(248, 250, 252);
       doc.rect(14, 36, 182, 24, 'F');
@@ -393,6 +408,41 @@ export default function MinutasCaminhoneiroPage() {
           </div>
         </header>
 
+        {/* PAINEL DE FILTRO DE DATAS */}
+        <section style={estilos.painelFiltroDatas}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.85rem', fontWeight: '800', color: '#1e293b' }}>
+              📅 Filtrar por Período:
+            </span>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>De:</span>
+              <input
+                type="date"
+                value={dataInicio}
+                onChange={(e) => setDataInicio(e.target.value)}
+                style={estilos.inputData}
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>Até:</span>
+              <input
+                type="date"
+                value={dataFim}
+                onChange={(e) => setDataFim(e.target.value)}
+                style={estilos.inputData}
+              />
+            </div>
+
+            {(dataInicio || dataFim) && (
+              <button onClick={limparFiltroDatas} style={estilos.botaoLimparFiltro}>
+                ❌ Limpar Datas
+              </button>
+            )}
+          </div>
+        </section>
+
         {mensagemStatus && (
           <div style={{
             padding: '0.85rem',
@@ -409,6 +459,7 @@ export default function MinutasCaminhoneiroPage() {
           </div>
         )}
 
+        {/* CARDS DE KPIS */}
         <section style={estilos.gridTotais}>
           <div style={estilos.cardKpiPendente}>
             <span style={estilos.tituloKpiPendente}>⏳ TOTAL A RECEBER (PENDENTES)</span>
@@ -474,6 +525,7 @@ export default function MinutasCaminhoneiroPage() {
 
         </section>
 
+        {/* ABAS */}
         <div style={estilos.containerAbas}>
           <button
             onClick={() => setAbaAtiva('TODAS')}
@@ -495,6 +547,7 @@ export default function MinutasCaminhoneiroPage() {
           </button>
         </div>
 
+        {/* TABELA */}
         <section style={estilos.cardBoxTabela}>
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <table style={estilos.tabela}>
@@ -515,7 +568,7 @@ export default function MinutasCaminhoneiroPage() {
                 {minutasFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontWeight: '600' }}>
-                      Nenhuma minuta encontrada para a placa selecionada.
+                      Nenhuma minuta encontrada para os filtros selecionados.
                     </td>
                   </tr>
                 ) : (
@@ -591,13 +644,42 @@ export default function MinutasCaminhoneiroPage() {
 
 const estilos: { [key: string]: React.CSSProperties } = {
   headerFlex: {
-    marginBottom: '1.25rem',
+    marginBottom: '1rem',
     display: 'flex',
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: '1rem',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  painelFiltroDatas: {
+    backgroundColor: '#ffffff',
+    padding: '0.75rem 1rem',
+    borderRadius: '10px',
+    border: '1px solid #cbd5e1',
+    marginBottom: '1.25rem',
+    boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+  },
+  inputData: {
+    padding: '0.35rem 0.5rem',
+    borderRadius: '6px',
+    border: '1px solid #94a3b8',
+    fontSize: '0.85rem',
+    fontWeight: '700',
+    color: '#0f172a',
+    backgroundColor: '#ffffff',
+    outline: 'none',
+  },
+  botaoLimparFiltro: {
+    backgroundColor: '#f1f5f9',
+    color: '#475569',
+    border: '1px solid #cbd5e1',
+    padding: '0.35rem 0.65rem',
+    borderRadius: '6px',
+    fontSize: '0.75rem',
+    fontWeight: '800',
+    cursor: 'pointer',
+    marginLeft: '0.5rem',
   },
   caixaSeletor: {
     display: 'flex',
