@@ -2,11 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (CORRIGIDO ERRO DE MAXIMUM UPDATE DEPTH)
+ * TELA: MINUTAS DO CAMINHONEIRO (CORREÇÃO DE EXIBIÇÃO PARA ITENS PAGOS)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Resolve o loop infinito usando useMemo para calculo de resumo e filtros.
+ * Descrição: Garante a exibição correta de Data da Operação e Origem ➔ Destino
+ *            mesmo para minutas com status PAGO.
  * ============================================================================
  */
 
@@ -19,9 +20,13 @@ interface MinutaMotorista {
   _id: string;
   ref: string;
   conteiner: string;
-  terminalOrigem: string;
-  terminalDestino: string;
-  dataOp: string;
+  terminalOrigem?: string;
+  terminalDestino?: string;
+  origem?: string;
+  destino?: string;
+  dataOp?: string;
+  dataOcorrencia?: string;
+  'DATA DA OP'?: string;
   dataVencimento?: string;
   dataPagamento?: string;
   dataPagamentoRealizado?: string;
@@ -30,10 +35,13 @@ interface MinutaMotorista {
   valorRpa: number;
   descontoDiesel?: number;
   descontoAdicionalAplicado?: number;
+  valorDescontado?: number;
+  valorDiesel?: number;
   valorLiquidoFinal: number;
   valorFinalPago?: number;
   statusPagamento: 'PENDENTE' | 'PAGO';
   placa?: string;
+  [key: string]: any;
 }
 
 export default function MinutasCaminhoneiroPage() {
@@ -52,6 +60,41 @@ export default function MinutasCaminhoneiroPage() {
   const [mensagemStatus, setMensagemStatus] = useState('');
 
   /**
+   * FUNÇÃO AUXILIAR PARA EXTRAIR A DATA DA OPERAÇÃO DE FORMA SEGURA
+   * Procura em múltiplos campos onde a data pode ter sido salva pelo backend.
+   */
+  const obterDataOpSegura = (m: MinutaMotorista) => {
+    const dataEncontrada = m.dataOp || m['DATA DA OP'] || m.dataOcorrencia || m.createdAt || m.dataPagamentoRealizado || m.dataPagamento || '';
+    if (!dataEncontrada || dataEncontrada === '-') return '-';
+    return dataEncontrada;
+  };
+
+  /**
+   * FUNÇÃO AUXILIAR PARA EXTRAIR ROTA (ORIGEM -> DESTINO) DE FORMA SEGURA
+   * Procura variações de nomes dos terminais ou pontos de partida e destino.
+   */
+  const obterRotaSegura = (m: MinutaMotorista) => {
+    const origem = m.terminalOrigem || m.origem || m['TERMINAL ORIGEM'] || m.pontoAbastecimento || '-';
+    const destino = m.terminalDestino || m.destino || m['TERMINAL DESTINO'] || '-';
+    
+    if (origem === '-' && destino === '-') return 'Lançamento Direto';
+    return `${origem} ➔ ${destino}`;
+  };
+
+  /**
+   * FUNÇÃO AUXILIAR PARA EXTRAIR O DESCONTO DE DIESEL DE FORMA SEGURA
+   */
+  const obterDescontoDieselSeguro = (m: MinutaMotorista) => {
+    return Number(
+      m.descontoDiesel ?? 
+      m.descontoAdicionalAplicado ?? 
+      m.valorDescontado ?? 
+      m.valorDiesel ?? 
+      0
+    );
+  };
+
+  /**
    * 1. FILTRAGEM COM USEMEMO (EVITA RE-RENDER LOOP)
    */
   const minutasFiltradas = useMemo(() => {
@@ -61,11 +104,12 @@ export default function MinutasCaminhoneiroPage() {
       if (abaAtiva === 'PAGO' && item.statusPagamento !== 'PAGO') return false;
 
       // Filtro de Datas (Início / Fim)
+      const dataOpExtraida = obterDataOpSegura(item);
       const dataVerificar = item.statusPagamento === 'PAGO'
-        ? (item.dataPagamentoRealizado || item.dataPagamento || item.dataOp)
-        : item.dataOp;
+        ? (item.dataPagamentoRealizado || item.dataPagamento || dataOpExtraida)
+        : dataOpExtraida;
 
-      if (!dataVerificar) return true;
+      if (!dataVerificar || dataVerificar === '-') return true;
 
       const dataObj = new Date(dataVerificar);
       if (isNaN(dataObj.getTime())) return true;
@@ -80,7 +124,7 @@ export default function MinutasCaminhoneiroPage() {
   }, [minutas, abaAtiva, dataInicio, dataFim]);
 
   /**
-   * 2. CÁLCULO DOS KPIS COM USEMEMO (SEM USAR SETSTATE DENTRO DE USEEFFECT)
+   * 2. CÁLCULO DOS KPIS COM USEMEMO
    */
   const resumo = useMemo(() => {
     let liqPendente = 0, brtPendente = 0, dslPendente = 0, qPendente = 0;
@@ -89,7 +133,7 @@ export default function MinutasCaminhoneiroPage() {
     minutasFiltradas.forEach((m) => {
       const vBruto = Number(m.valorBruto || 0);
       const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
-      const vDiesel = Number(m.descontoDiesel || 0);
+      const vDiesel = obterDescontoDieselSeguro(m);
       
       const vLiquido = m.statusPagamento === 'PAGO'
         ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
@@ -232,7 +276,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   const formatarData = (dataTexto?: string) => {
-    if (!dataTexto) return 'N/A';
+    if (!dataTexto || dataTexto === '-') return '-';
     if (typeof dataTexto === 'string' && dataTexto.includes('/')) return dataTexto;
 
     try {
@@ -286,7 +330,9 @@ export default function MinutasCaminhoneiroPage() {
       const dadosTabelaPDF = minutasFiltradas.map((m) => {
         const vBruto = Number(m.valorBruto || 0);
         const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
-        const vDiesel = Number(m.descontoDiesel || 0);
+        const vDiesel = obterDescontoDieselSeguro(m);
+        const dataOpExtraida = obterDataOpSegura(m);
+        const rotaExtraida = obterRotaSegura(m);
 
         const vLiquido = m.statusPagamento === 'PAGO'
           ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
@@ -297,8 +343,8 @@ export default function MinutasCaminhoneiroPage() {
         return [
           m.ref || 'N/D',
           m.conteiner || 'N/D',
-          formatarData(m.dataOp),
-          `${m.terminalOrigem} -> ${m.terminalDestino}`,
+          formatarData(dataOpExtraida),
+          rotaExtraida,
           formatarMoeda(vBruto),
           vDiesel > 0 ? `- ${formatarMoeda(vDiesel)}` : 'R$ 0,00',
           formatarMoeda(vLiquido),
@@ -575,7 +621,9 @@ export default function MinutasCaminhoneiroPage() {
                   minutasFiltradas.map((m) => {
                     const vBruto = Number(m.valorBruto || 0);
                     const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
-                    const vDiesel = Number(m.descontoDiesel || 0);
+                    const vDiesel = obterDescontoDieselSeguro(m);
+                    const dataOpExtraida = obterDataOpSegura(m);
+                    const rotaExtraida = obterRotaSegura(m);
 
                     const vLiquido = m.statusPagamento === 'PAGO'
                       ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
@@ -591,10 +639,10 @@ export default function MinutasCaminhoneiroPage() {
                           <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{m.conteiner}</span>
                         </td>
                         <td style={{ ...estilos.td, fontWeight: '700', color: '#0f172a' }}>
-                          📅 {formatarData(m.dataOp)}
+                          📅 {formatarData(dataOpExtraida)}
                         </td>
                         <td style={estilos.td}>
-                          {m.terminalOrigem} ➔ {m.terminalDestino}
+                          {rotaExtraida}
                         </td>
                         <td style={estilos.td}>{m.tipoPgto}</td>
                         
