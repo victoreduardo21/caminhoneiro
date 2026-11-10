@@ -2,12 +2,12 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (CORREÇÃO DE EXIBIÇÃO PARA ITENS PAGOS)
+ * TELA: MINUTAS DO CAMINHONEIRO (CORREÇÃO DE SOBREPOSIÇÃO EM DISPOSITIVOS MÓVEIS)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Garante a exibição correta de Data da Operação e Origem ➔ Destino
- *            mesmo para minutas com status PAGO.
+ * Descrição: Adiciona padding-top adequado na visualização mobile para evitar
+ *            que a barra fixa do topo tape os títulos da página.
  * ============================================================================
  */
 
@@ -50,9 +50,10 @@ export default function MinutasCaminhoneiroPage() {
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
   const [placaSelecionada, setPlacaSelecionada] = useState<string>('');
   
-  // ESTADOS DE FILTRO POR DATA E ABAS
+  // ESTADOS DE FILTRO POR DATA, MÊS E ABAS
   const [dataInicio, setDataInicio] = useState<string>('');
   const [dataFim, setDataFim] = useState<string>('');
+  const [mesAnoSelecionado, setMesAnoSelecionado] = useState<string>('');
 
   const [minutas, setMinutas] = useState<MinutaMotorista[]>([]);
   const [abaAtiva, setAbaAtiva] = useState<'TODAS' | 'PENDENTE' | 'PAGO'>('TODAS');
@@ -60,8 +61,58 @@ export default function MinutasCaminhoneiroPage() {
   const [mensagemStatus, setMensagemStatus] = useState('');
 
   /**
+   * DEFINE O INTERVALO DE DATA DE INÍCIO E FIM PARA UM MÊS ESPECÍFICO
+   */
+  const definirIntervaloMes = useCallback((ano: number, mes: number) => {
+    const primeiroDia = new Date(ano, mes, 1);
+    const ultimoDia = new Date(ano, mes + 1, 0);
+
+    const formatarISO = (d: Date) => {
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    };
+
+    const inicioStr = formatarISO(primeiroDia);
+    const fimStr = formatarISO(ultimoDia);
+
+    setDataInicio(inicioStr);
+    setDataFim(fimStr);
+
+    const mm = String(mes + 1).padStart(2, '0');
+    setMesAnoSelecionado(`${ano}-${mm}`);
+  }, []);
+
+  /**
+   * INICIALIZA COM O MÊS ATUAL NA PRIMEIRA CARGA
+   */
+  useEffect(() => {
+    const hoje = new Date();
+    definirIntervaloMes(hoje.getFullYear(), hoje.getMonth());
+  }, [definirIntervaloMes]);
+
+  /**
+   * ALTERA AS DATAS AO MUDAR O SELETOR DE MÊS
+   */
+  const handleMudarMesSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const valor = e.target.value;
+    setMesAnoSelecionado(valor);
+
+    if (!valor) {
+      setDataInicio('');
+      setDataFim('');
+      return;
+    }
+
+    const [anoStr, mesStr] = valor.split('-');
+    const ano = parseInt(anoStr, 10);
+    const mes = parseInt(mesStr, 10) - 1;
+    definirIntervaloMes(ano, mes);
+  };
+
+  /**
    * FUNÇÃO AUXILIAR PARA EXTRAIR A DATA DA OPERAÇÃO DE FORMA SEGURA
-   * Procura em múltiplos campos onde a data pode ter sido salva pelo backend.
    */
   const obterDataOpSegura = (m: MinutaMotorista) => {
     const dataEncontrada = m.dataOp || m['DATA DA OP'] || m.dataOcorrencia || m.createdAt || m.dataPagamentoRealizado || m.dataPagamento || '';
@@ -70,8 +121,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * FUNÇÃO AUXILIAR PARA EXTRAIR ROTA (ORIGEM -> DESTINO) DE FORMA SEGURA
-   * Procura variações de nomes dos terminais ou pontos de partida e destino.
+   * FUNÇÃO AUXILIAR PARA EXTRAIR ROTA (ORIGEM -> DESTINO)
    */
   const obterRotaSegura = (m: MinutaMotorista) => {
     const origem = m.terminalOrigem || m.origem || m['TERMINAL ORIGEM'] || m.pontoAbastecimento || '-';
@@ -82,7 +132,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * FUNÇÃO AUXILIAR PARA EXTRAIR O DESCONTO DE DIESEL DE FORMA SEGURA
+   * FUNÇÃO AUXILIAR PARA EXTRAIR DESCONTO DE DIESEL
    */
   const obterDescontoDieselSeguro = (m: MinutaMotorista) => {
     return Number(
@@ -95,7 +145,7 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   /**
-   * 1. FILTRAGEM COM USEMEMO (EVITA RE-RENDER LOOP)
+   * 1. FILTRAGEM COM USEMEMO (POR ABAS E INTERVALO DE DATA)
    */
   const minutasFiltradas = useMemo(() => {
     return minutas.filter((item) => {
@@ -111,10 +161,20 @@ export default function MinutasCaminhoneiroPage() {
 
       if (!dataVerificar || dataVerificar === '-') return true;
 
-      const dataObj = new Date(dataVerificar);
-      if (isNaN(dataObj.getTime())) return true;
+      let strDataItem = '';
+      if (typeof dataVerificar === 'string' && dataVerificar.includes('/')) {
+        const partes = dataVerificar.split('/');
+        if (partes.length === 3) {
+          strDataItem = `${partes[2]}-${partes[1].padStart(2, '0')}-${partes[0].padStart(2, '0')}`;
+        }
+      } else {
+        const dataObj = new Date(dataVerificar);
+        if (!isNaN(dataObj.getTime())) {
+          strDataItem = dataObj.toISOString().split('T')[0];
+        }
+      }
 
-      const strDataItem = dataObj.toISOString().split('T')[0];
+      if (!strDataItem) return true;
 
       if (dataInicio && strDataItem < dataInicio) return false;
       if (dataFim && strDataItem > dataFim) return false;
@@ -291,10 +351,22 @@ export default function MinutasCaminhoneiroPage() {
     }
   };
 
-  const limparFiltroDatas = () => {
-    setDataInicio('');
-    setDataFim('');
-  };
+  // Opções do Seletor de Mês
+  const opcoesMeses = [
+    { label: '📅 Todos os Meses', value: '' },
+    { label: 'Janeiro / 2026', value: '2026-01' },
+    { label: 'Fevereiro / 2026', value: '2026-02' },
+    { label: 'Março / 2026', value: '2026-03' },
+    { label: 'Abril / 2026', value: '2026-04' },
+    { label: 'Maio / 2026', value: '2026-05' },
+    { label: 'Junho / 2026', value: '2026-06' },
+    { label: 'Julho / 2026', value: '2026-07' },
+    { label: 'Agosto / 2026', value: '2026-08' },
+    { label: 'Setembro / 2026', value: '2026-09' },
+    { label: 'Outubro / 2026', value: '2026-10' },
+    { label: 'Novembro / 2026', value: '2026-11' },
+    { label: 'Dezembro / 2026', value: '2026-12' },
+  ];
 
   /**
    * RELATÓRIO PDF
@@ -375,6 +447,7 @@ export default function MinutasCaminhoneiroPage() {
   return (
     <div style={{ minHeight: '100dvh', backgroundColor: '#f8fafc', color: '#0f172a', overflowX: 'hidden' }}>
       
+      {/* CORREÇÃO DO LAYOUT EM DISPOSITIVOS MÓVEIS */}
       <style jsx global>{`
         .area-conteudo-pagina {
           padding: 1.25rem;
@@ -387,6 +460,7 @@ export default function MinutasCaminhoneiroPage() {
             margin-left: 260px !important;
             width: calc(100% - 260px) !important;
             max-width: calc(100% - 260px) !important;
+            padding-top: 1.25rem !important;
           }
         }
 
@@ -396,6 +470,8 @@ export default function MinutasCaminhoneiroPage() {
             width: 100% !important;
             max-width: 100% !important;
             padding: 1rem !important;
+            /* ADICIONADO ESPAÇAMENTO NO TOPO PARA NÃO COBRIR O CONTEÚDO ATRÁS DA NAVBAR FIXA */
+            padding-top: 85px !important;
           }
         }
       `}</style>
@@ -409,7 +485,7 @@ export default function MinutasCaminhoneiroPage() {
               🚚 Minhas Minutas
             </h1>
             <p style={{ color: '#64748b', margin: '0.25rem 0 0 0', fontSize: '0.85rem', fontWeight: '500' }}>
-              Consulte os fretes, descontos de combustível e pagamentos
+              Consulte os fretes, descontos de combustível e pagamentos por mês
             </p>
           </div>
 
@@ -454,19 +530,35 @@ export default function MinutasCaminhoneiroPage() {
           </div>
         </header>
 
-        {/* PAINEL DE FILTRO DE DATAS */}
+        {/* PAINEL DE FILTRO DE DATAS E MÊS DE REFERÊNCIA */}
         <section style={estilos.painelFiltroDatas}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: '800', color: '#1e293b' }}>
-              📅 Filtrar por Período:
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            
+            {/* SELETOR RÁPIDO DE MÊS */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>🗓️ Mês:</span>
+              <select
+                value={mesAnoSelecionado}
+                onChange={handleMudarMesSelect}
+                style={estilos.inputData}
+              >
+                {opcoesMeses.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
               <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>De:</span>
               <input
                 type="date"
                 value={dataInicio}
-                onChange={(e) => setDataInicio(e.target.value)}
+                onChange={(e) => {
+                  setDataInicio(e.target.value);
+                  setMesAnoSelecionado('');
+                }}
                 style={estilos.inputData}
               />
             </div>
@@ -476,16 +568,23 @@ export default function MinutasCaminhoneiroPage() {
               <input
                 type="date"
                 value={dataFim}
-                onChange={(e) => setDataFim(e.target.value)}
+                onChange={(e) => {
+                  setDataFim(e.target.value);
+                  setMesAnoSelecionado('');
+                }}
                 style={estilos.inputData}
               />
             </div>
 
-            {(dataInicio || dataFim) && (
-              <button onClick={limparFiltroDatas} style={estilos.botaoLimparFiltro}>
-                ❌ Limpar Datas
-              </button>
-            )}
+            <button
+              onClick={() => {
+                const hoje = new Date();
+                definirIntervaloMes(hoje.getFullYear(), hoje.getMonth());
+              }}
+              style={estilos.botaoLimparFiltro}
+            >
+              🔄 Mês Atual
+            </button>
           </div>
         </section>
 
@@ -614,7 +713,7 @@ export default function MinutasCaminhoneiroPage() {
                 {minutasFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontWeight: '600' }}>
-                      Nenhuma minuta encontrada para os filtros selecionados.
+                      Nenhuma minuta encontrada para o mês selecionado.
                     </td>
                   </tr>
                 ) : (
@@ -727,7 +826,6 @@ const estilos: { [key: string]: React.CSSProperties } = {
     fontSize: '0.75rem',
     fontWeight: '800',
     cursor: 'pointer',
-    marginLeft: '0.5rem',
   },
   caixaSeletor: {
     display: 'flex',
