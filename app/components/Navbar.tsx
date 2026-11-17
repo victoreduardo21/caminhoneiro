@@ -6,7 +6,8 @@
  * Localização no VS Code: caminhoneiro/app/components/Navbar.tsx
  * Tecnologias: Next.js (React / TypeScript)
  * Descrição: Exibe a Barra Lateral no computador e o Menu dos 3 Pontos
- *            exclusivamente quando acessado por dispositivos móveis/celulares.
+ *            exclusivamente quando acessado por dispositivos móveis/celulares,
+ *            incluindo o link para a nova tela de Extrato de Diesel (/diesel).
  * ============================================================================
  */
 
@@ -20,6 +21,7 @@ export interface MotoristaSessao {
   cpf?: string;
   placa?: string;
   placas?: string[];
+  veiculos?: { placa: string; chavePix?: string }[];
   pix?: string;
   whatsapp?: string;
 }
@@ -46,14 +48,24 @@ export default function Navbar({ usuario }: NavbarProps) {
   useEffect(() => {
     setMontado(true);
 
-    if (usuario) {
-      const placasArray = Array.isArray(usuario.placas) && usuario.placas.length > 0
-        ? usuario.placas
-        : usuario.placa ? [usuario.placa] : [];
+    const extrairPlacas = (dados: any): string[] => {
+      if (!dados) return [];
+      if (Array.isArray(dados.veiculos) && dados.veiculos.length > 0) {
+        return dados.veiculos.map((v: any) => String(v.placa || '').trim().toUpperCase()).filter(Boolean);
+      }
+      if (Array.isArray(dados.placas) && dados.placas.length > 0) {
+        return dados.placas.map((p: string) => String(p).trim().toUpperCase()).filter(Boolean);
+      }
+      if (dados.placa || dados.cavalo) {
+        return [String(dados.placa || dados.cavalo).trim().toUpperCase()];
+      }
+      return [];
+    };
 
+    if (usuario) {
       setMotorista({
         nome: usuario.nome || 'Motorista',
-        placas: placasArray.filter(Boolean),
+        placas: Array.from(new Set(extrairPlacas(usuario))),
       });
       return;
     }
@@ -66,13 +78,9 @@ export default function Navbar({ usuario }: NavbarProps) {
     if (dadosSalvos) {
       try {
         const parsed = JSON.parse(dadosSalvos);
-        const placasArray = Array.isArray(parsed.placas) && parsed.placas.length > 0
-          ? parsed.placas
-          : parsed.placa ? [parsed.placa] : [];
-
         setMotorista({
           nome: parsed.nome || 'Motorista',
-          placas: placasArray.filter(Boolean),
+          placas: Array.from(new Set(extrairPlacas(parsed))),
         });
       } catch (e) {
         console.warn('Erro ao ler sessão do motorista no localStorage');
@@ -85,8 +93,10 @@ export default function Navbar({ usuario }: NavbarProps) {
     setMenuAbertoMobile(false);
   }, [pathname]);
 
+  // ITENS DO MENU DO MOTORISTA (INCLUINDO A NOVA TELA DE DIESEL)
   const itensMenu = [
     { nome: '📋 Minutas', rota: '/minutas' },
+    { nome: '⛽ Extrato de Diesel', rota: '/diesel' },
     { nome: '🗺️ Rotas e Valores', rota: '/rotas' },
     { nome: '⚙️ Configurações', rota: '/configuracoes' },
   ];
