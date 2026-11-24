@@ -15,6 +15,8 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 
+const LOGO_DRB_PATH = '/drb.jpeg';
+
 export interface MotoristaSessao {
   id?: string;
   nome: string;
@@ -71,7 +73,7 @@ export default function Navbar({ usuario }: NavbarProps) {
     }
 
     // Lê a sessão salva no localStorage do navegador
-    const dadosSalvos = typeof window !== 'undefined' 
+    const dadosSalvos = typeof window !== 'undefined'
       ? localStorage.getItem('motorista') || localStorage.getItem('usuario') || localStorage.getItem('user')
       : null;
 
@@ -129,7 +131,7 @@ export default function Navbar({ usuario }: NavbarProps) {
             transform: none !important;
             opacity: 1 !important;
             pointer-events: all !important;
-            box-shadow: 4px 0 15px rgba(0, 0, 0, 0.25) !important;
+            box-shadow: 4px 0 18px rgba(0, 0, 0, 0.35) !important;
           }
 
           /* OCULTA O BOTÃO DOS 3 PONTOS NO COMPUTADOR */
@@ -184,7 +186,7 @@ export default function Navbar({ usuario }: NavbarProps) {
       {/* --- BARRA SUPERIOR FIXA DO CELULAR (HEADER COM OS 3 PONTOS) --- */}
       <header className="topo-barra-mobile" style={estilos.topoBarraMobile}>
         <div style={estilos.cabecalhoLogo}>
-          <div style={estilos.iconeLogo}>🚛</div>
+          <img src={LOGO_DRB_PATH} alt="Logo DRB" style={estilos.logoImagemMobile} />
           <div>
             <h2 style={estilos.tituloLogo}>PORTAL Proprietario</h2>
             <p style={estilos.subtituloLogo}>Sistema Logístico</p>
@@ -214,7 +216,7 @@ export default function Navbar({ usuario }: NavbarProps) {
       >
         {/* Cabeçalho visível na barra lateral do Computador */}
         <div style={estilos.cabecalhoSidebar}>
-          <div style={estilos.iconeLogo}>🚛</div>
+          <img src={LOGO_DRB_PATH} alt="Logo DRB" style={estilos.logoImagemSidebar} />
           <div>
             <h2 style={estilos.tituloLogo}>PORTAL MOTORISTA</h2>
             <p style={estilos.subtituloLogo}>Sistema Logístico</p>
@@ -252,7 +254,7 @@ export default function Navbar({ usuario }: NavbarProps) {
                 <span
                   style={{
                     ...estilos.indicador,
-                    backgroundColor: estaAtivo ? '#ffffff' : '#64748b',
+                    backgroundColor: estaAtivo ? '#ffffff' : '#6ee7b7',
                   }}
                 ></span>
                 <span style={estilos.textoItem}>{item.nome}</span>
@@ -277,15 +279,15 @@ const estilos: { [key: string]: React.CSSProperties } = {
   topoBarraMobile: {
     height: '60px',
     width: '100vw',
-    backgroundColor: '#0f172a',
-    color: '#f8fafc',
+    background: 'linear-gradient(90deg, #042f2e 0%, #064e3b 100%)',
+    color: '#ecfdf5',
     position: 'fixed',
     top: 0,
     left: 0,
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: '0 1.25rem',
-    boxShadow: '0 4px 15px rgba(0, 0, 0, 0.3)',
+    boxShadow: '0 4px 15px rgba(0, 0, 0, 0.35)',
     zIndex: 1000,
     boxSizing: 'border-box',
     fontFamily: 'system-ui, -apple-system, sans-serif',
@@ -295,13 +297,42 @@ const estilos: { [key: string]: React.CSSProperties } = {
     alignItems: 'center',
     gap: '0.65rem',
   },
-  iconeLogo: { fontSize: '1.5rem' },
-  tituloLogo: { margin: 0, fontSize: '0.9rem', fontWeight: '800', color: '#38bdf8', letterSpacing: '0.5px' },
-  subtituloLogo: { margin: 0, fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase' },
+  logoImagemMobile: {
+    height: '34px',
+    width: 'auto',
+    maxWidth: '90px',
+    objectFit: 'contain',
+    borderRadius: '6px',
+    backgroundColor: '#ffffff',
+    padding: '2px 4px',
+  },
+  logoImagemSidebar: {
+    height: '42px',
+    width: 'auto',
+    maxWidth: '115px',
+    objectFit: 'contain',
+    borderRadius: '8px',
+    backgroundColor: '#ffffff',
+    padding: '3px 6px',
+    flexShrink: 0,
+  },
+  tituloLogo: {
+    margin: 0,
+    fontSize: '0.88rem',
+    fontWeight: '800',
+    color: '#a7f3d0',
+    letterSpacing: '0.5px',
+  },
+  subtituloLogo: {
+    margin: 0,
+    fontSize: '0.65rem',
+    color: '#6ee7b7',
+    textTransform: 'uppercase',
+  },
   botaoTresPontos: {
-    backgroundColor: '#1e293b',
+    backgroundColor: '#065f46',
     color: '#ffffff',
-    border: '1px solid #334155',
+    border: '1px solid #34d399',
     borderRadius: '8px',
     width: '40px',
     height: '40px',
@@ -312,8 +343,8 @@ const estilos: { [key: string]: React.CSSProperties } = {
     cursor: 'pointer',
   },
   containerSidebar: {
-    backgroundColor: '#0f172a',
-    color: '#f8fafc',
+    background: 'linear-gradient(180deg, #064e3b 0%, #042f2e 100%)',
+    color: '#ecfdf5',
     display: 'flex',
     flexDirection: 'column',
     padding: '1.25rem 1rem',
@@ -321,6 +352,7 @@ const estilos: { [key: string]: React.CSSProperties } = {
     boxSizing: 'border-box',
     transition: 'all 0.3s ease-in-out',
     fontFamily: 'system-ui, -apple-system, sans-serif',
+    borderRight: '1px solid rgba(110, 231, 183, 0.2)',
   },
   cabecalhoSidebar: {
     display: 'flex',
@@ -328,61 +360,87 @@ const estilos: { [key: string]: React.CSSProperties } = {
     gap: '0.75rem',
     marginBottom: '1.25rem',
     paddingBottom: '0.85rem',
-    borderBottom: '1px solid #1e293b',
+    borderBottom: '1px solid rgba(110, 231, 183, 0.22)',
   },
-  cardMotorista: { 
-    display: 'flex', 
-    alignItems: 'center', 
-    gap: '0.75rem', 
-    backgroundColor: '#1e293b', 
-    padding: '0.85rem', 
-    borderRadius: '12px', 
-    marginBottom: '1.25rem', 
-    border: '1px solid #334155' 
+  cardMotorista: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.75rem',
+    backgroundColor: 'rgba(4, 47, 46, 0.72)',
+    padding: '0.85rem',
+    borderRadius: '12px',
+    marginBottom: '1.25rem',
+    border: '1px solid rgba(110, 231, 183, 0.3)',
   },
-  avatar: { 
-    width: '38px', 
-    height: '38px', 
-    borderRadius: '50%', 
-    backgroundColor: '#2563eb', 
-    color: '#ffffff', 
-    display: 'flex', 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    fontWeight: '800', 
-    fontSize: '1rem', 
-    flexShrink: 0 
+  avatar: {
+    width: '38px',
+    height: '38px',
+    borderRadius: '50%',
+    backgroundColor: '#10b981',
+    color: '#042f2e',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontWeight: '800',
+    fontSize: '1rem',
+    flexShrink: 0,
   },
-  nomeMotorista: { margin: 0, fontSize: '0.85rem', fontWeight: '700', color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  placasMotorista: { fontSize: '0.7rem', color: '#38bdf8', fontWeight: '600', display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  navegacao: { display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 },
-  linkItem: { 
-    display: 'flex', 
-    alignItems: 'center', 
-    minHeight: '44px',
-    padding: '0.75rem 1rem', 
-    borderRadius: '10px', 
-    color: '#94a3b8', 
-    textDecoration: 'none', 
-    fontSize: '0.9rem', 
+  nomeMotorista: {
+    margin: 0,
+    fontSize: '0.85rem',
+    fontWeight: '700',
+    color: '#f8fafc',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  placasMotorista: {
+    fontSize: '0.7rem',
+    color: '#6ee7b7',
     fontWeight: '600',
-    backgroundColor: '#1e293b'
+    display: 'block',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
   },
-  linkItemAtivo: { backgroundColor: '#2563eb', color: '#ffffff', fontWeight: '700' },
+  navegacao: { display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 },
+  linkItem: {
+    display: 'flex',
+    alignItems: 'center',
+    minHeight: '44px',
+    padding: '0.75rem 1rem',
+    borderRadius: '10px',
+    color: '#d1fae5',
+    textDecoration: 'none',
+    fontSize: '0.9rem',
+    fontWeight: '600',
+    backgroundColor: 'rgba(6, 95, 70, 0.45)',
+    border: '1px solid rgba(110, 231, 183, 0.14)',
+  },
+  linkItemAtivo: {
+    backgroundColor: '#10b981',
+    color: '#042f2e',
+    fontWeight: '800',
+    border: '1px solid #a7f3d0',
+  },
   indicador: { width: '8px', height: '8px', borderRadius: '50%', marginRight: '0.75rem', flexShrink: 0 },
   textoItem: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  rodape: { paddingTop: '1rem', borderTop: '1px solid #1e293b', marginTop: 'auto' },
-  botaoSair: { 
-    width: '100%', 
+  rodape: {
+    paddingTop: '1rem',
+    borderTop: '1px solid rgba(110, 231, 183, 0.22)',
+    marginTop: 'auto',
+  },
+  botaoSair: {
+    width: '100%',
     minHeight: '44px',
-    padding: '0.75rem', 
-    backgroundColor: '#ef4444', 
-    color: '#ffffff', 
-    border: 'none', 
-    borderRadius: '10px', 
-    fontSize: '0.85rem', 
-    fontWeight: '700', 
-    cursor: 'pointer', 
-    textAlign: 'center' 
+    padding: '0.75rem',
+    backgroundColor: '#dc2626',
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '10px',
+    fontSize: '0.85rem',
+    fontWeight: '700',
+    cursor: 'pointer',
+    textAlign: 'center',
   },
 };
