@@ -2,12 +2,13 @@
 
 /**
  * ============================================================================
- * TELA: MINUTAS DO CAMINHONEIRO (CORREÇÃO DE SOBREPOSIÇÃO EM DISPOSITIVOS MÓVEIS)
+ * TELA: MINUTAS DO CAMINHONEIRO (FILTRO POR DATA DA OPERAÇÃO COM OBSERVAÇÃO)
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Adiciona padding-top adequado na visualização mobile para evitar
- *            que a barra fixa do topo tape os títulos da página.
+ * Descrição: Filtra minutas por mês/intervalo usando a Data da Operação,
+ *            exibe observação visual clara no painel de filtro e mantém
+ *            padding-top adequado no mobile para não cobrir o conteúdo.
  * ============================================================================
  */
 
@@ -49,8 +50,8 @@ export default function MinutasCaminhoneiroPage() {
 
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
   const [placaSelecionada, setPlacaSelecionada] = useState<string>('');
-  
-  // ESTADOS DE FILTRO POR DATA, MÊS E ABAS
+
+  // ESTADOS DE FILTRO POR DATA DA OPERAÇÃO, MÊS E ABAS
   const [dataInicio, setDataInicio] = useState<string>('');
   const [dataFim, setDataFim] = useState<string>('');
   const [mesAnoSelecionado, setMesAnoSelecionado] = useState<string>('');
@@ -115,7 +116,7 @@ export default function MinutasCaminhoneiroPage() {
    * FUNÇÃO AUXILIAR PARA EXTRAIR A DATA DA OPERAÇÃO DE FORMA SEGURA
    */
   const obterDataOpSegura = (m: MinutaMotorista) => {
-    const dataEncontrada = m.dataOp || m['DATA DA OP'] || m.dataOcorrencia || m.createdAt || m.dataPagamentoRealizado || m.dataPagamento || '';
+    const dataEncontrada = m.dataOp || m['DATA DA OP'] || m.dataOcorrencia || m.createdAt || '';
     if (!dataEncontrada || dataEncontrada === '-') return '-';
     return dataEncontrada;
   };
@@ -126,7 +127,7 @@ export default function MinutasCaminhoneiroPage() {
   const obterRotaSegura = (m: MinutaMotorista) => {
     const origem = m.terminalOrigem || m.origem || m['TERMINAL ORIGEM'] || m.pontoAbastecimento || '-';
     const destino = m.terminalDestino || m.destino || m['TERMINAL DESTINO'] || '-';
-    
+
     if (origem === '-' && destino === '-') return 'Lançamento Direto';
     return `${origem} ➔ ${destino}`;
   };
@@ -136,16 +137,16 @@ export default function MinutasCaminhoneiroPage() {
    */
   const obterDescontoDieselSeguro = (m: MinutaMotorista) => {
     return Number(
-      m.descontoDiesel ?? 
-      m.descontoAdicionalAplicado ?? 
-      m.valorDescontado ?? 
-      m.valorDiesel ?? 
+      m.descontoDiesel ??
+      m.descontoAdicionalAplicado ??
+      m.valorDescontado ??
+      m.valorDiesel ??
       0
     );
   };
 
   /**
-   * 1. FILTRAGEM COM USEMEMO (POR ABAS E INTERVALO DE DATA)
+   * 1. FILTRAGEM COM USEMEMO (POR ABAS E INTERVALO DE DATA DA OPERAÇÃO)
    */
   const minutasFiltradas = useMemo(() => {
     return minutas.filter((item) => {
@@ -153,11 +154,8 @@ export default function MinutasCaminhoneiroPage() {
       if (abaAtiva === 'PENDENTE' && item.statusPagamento !== 'PENDENTE') return false;
       if (abaAtiva === 'PAGO' && item.statusPagamento !== 'PAGO') return false;
 
-      // Filtro de Datas (Início / Fim)
-      const dataOpExtraida = obterDataOpSegura(item);
-      const dataVerificar = item.statusPagamento === 'PAGO'
-        ? (item.dataPagamentoRealizado || item.dataPagamento || dataOpExtraida)
-        : dataOpExtraida;
+      // Filtro de Datas pela Data da Operação (Início / Fim)
+      const dataVerificar = obterDataOpSegura(item);
 
       if (!dataVerificar || dataVerificar === '-') return true;
 
@@ -194,7 +192,7 @@ export default function MinutasCaminhoneiroPage() {
       const vBruto = Number(m.valorBruto || 0);
       const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
       const vDiesel = obterDescontoDieselSeguro(m);
-      
+
       const vLiquido = m.statusPagamento === 'PAGO'
         ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
         : Number(m.valorLiquidoFinal || (vBruto - vRpa - vDiesel));
@@ -238,8 +236,8 @@ export default function MinutasCaminhoneiroPage() {
     setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
 
     const baseUrl = apiUrl.replace(/\/$/, '');
-    const token = localStorage.getItem('token_motorista') || 
-                  localStorage.getItem('tokenCaminhoneiro') || 
+    const token = localStorage.getItem('token_motorista') ||
+                  localStorage.getItem('tokenCaminhoneiro') ||
                   localStorage.getItem('token') || '';
 
     const headers: Record<string, string> = {
@@ -382,9 +380,9 @@ export default function MinutasCaminhoneiroPage() {
       doc.setFontSize(10);
       doc.setTextColor(100, 116, 139);
       doc.text(`Relatório de Extrato de Fretes - Veículo: ${placaSelecionada}`, 14, 25);
-      
-      const textoPeriodo = dataInicio || dataFim 
-        ? `Período Filtrado: ${dataInicio ? formatarData(dataInicio) : 'Início'} até ${dataFim ? formatarData(dataFim) : 'Hoje'}`
+
+      const textoPeriodo = dataInicio || dataFim
+        ? `Data da Operação: ${dataInicio ? formatarData(dataInicio) : 'Início'} até ${dataFim ? formatarData(dataFim) : 'Hoje'}`
         : 'Período: Todas as datas';
 
       doc.text(`${textoPeriodo} | Emissão: ${new Date().toLocaleDateString('pt-BR')}`, 14, 31);
@@ -446,7 +444,7 @@ export default function MinutasCaminhoneiroPage() {
 
   return (
     <div style={{ minHeight: '100dvh', backgroundColor: '#f8fafc', color: '#0f172a', overflowX: 'hidden' }}>
-      
+
       {/* CORREÇÃO DO LAYOUT EM DISPOSITIVOS MÓVEIS */}
       <style jsx global>{`
         .area-conteudo-pagina {
@@ -485,7 +483,7 @@ export default function MinutasCaminhoneiroPage() {
               🚚 Minhas Minutas
             </h1>
             <p style={{ color: '#64748b', margin: '0.25rem 0 0 0', fontSize: '0.85rem', fontWeight: '500' }}>
-              Consulte os fretes, descontos de combustível e pagamentos por mês
+              Consulte os fretes, descontos de combustível e pagamentos filtrados pela data da operação
             </p>
           </div>
 
@@ -496,7 +494,7 @@ export default function MinutasCaminhoneiroPage() {
 
             <div style={estilos.caixaSeletor}>
               <span style={{ fontSize: '0.85rem', fontWeight: '800', color: '#475569' }}>Veículo:</span>
-              
+
               {minhasPlacas.length > 0 ? (
                 <select
                   value={placaSelecionada}
@@ -530,13 +528,13 @@ export default function MinutasCaminhoneiroPage() {
           </div>
         </header>
 
-        {/* PAINEL DE FILTRO DE DATAS E MÊS DE REFERÊNCIA */}
+        {/* PAINEL DE FILTRO DE DATA DA OPERAÇÃO E MÊS DE REFERÊNCIA */}
         <section style={estilos.painelFiltroDatas}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-            
+
             {/* SELETOR RÁPIDO DE MÊS */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>🗓️ Mês:</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>🗓️ Mês (Data da Operação):</span>
               <select
                 value={mesAnoSelecionado}
                 onChange={handleMudarMesSelect}
@@ -551,7 +549,7 @@ export default function MinutasCaminhoneiroPage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>De:</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>Data Op. De:</span>
               <input
                 type="date"
                 value={dataInicio}
@@ -586,6 +584,10 @@ export default function MinutasCaminhoneiroPage() {
               🔄 Mês Atual
             </button>
           </div>
+
+          <div style={estilos.obsFiltroOp}>
+            ℹ️ <strong>OBS:</strong> Este filtro considera exclusivamente a <strong>Data da Operação</strong> de cada minuta (e não a data de pagamento).
+          </div>
         </section>
 
         {mensagemStatus && (
@@ -608,7 +610,7 @@ export default function MinutasCaminhoneiroPage() {
         <section style={estilos.gridTotais}>
           <div style={estilos.cardKpiPendente}>
             <span style={estilos.tituloKpiPendente}>⏳ TOTAL A RECEBER (PENDENTES)</span>
-            
+
             <div style={estilos.caixaValoresKpi}>
               <div>
                 <span style={estilos.labelSubValor}>BRUTO:</span>
@@ -634,7 +636,7 @@ export default function MinutasCaminhoneiroPage() {
 
           <div style={estilos.cardKpiPago}>
             <span style={estilos.tituloKpiPago}>✅ TOTAL JÁ RECEBIDO (PAGOS)</span>
-            
+
             <div style={estilos.caixaValoresKpi}>
               <div>
                 <span style={estilos.labelSubValor}>BRUTO:</span>
@@ -699,7 +701,7 @@ export default function MinutasCaminhoneiroPage() {
               <thead>
                 <tr>
                   <th style={estilos.th}>REF / Contêiner</th>
-                  <th style={estilos.th}>Data Entrega/Op.</th>
+                  <th style={estilos.th}>Data da Operação</th>
                   <th style={estilos.th}>Origem ➔ Destino</th>
                   <th style={estilos.th}>Tipo PGTO</th>
                   <th style={estilos.th}>Valor Bruto</th>
@@ -713,7 +715,7 @@ export default function MinutasCaminhoneiroPage() {
                 {minutasFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontWeight: '600' }}>
-                      Nenhuma minuta encontrada para o mês selecionado.
+                      Nenhuma minuta encontrada para a data da operação selecionada.
                     </td>
                   </tr>
                 ) : (
@@ -744,7 +746,7 @@ export default function MinutasCaminhoneiroPage() {
                           {rotaExtraida}
                         </td>
                         <td style={estilos.td}>{m.tipoPgto}</td>
-                        
+
                         <td style={{ ...estilos.td, fontWeight: '700', color: '#334155' }}>
                           {formatarMoeda(vBruto)}
                         </td>
@@ -756,7 +758,7 @@ export default function MinutasCaminhoneiroPage() {
                         <td style={{ ...estilos.td, fontWeight: '800', color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#d97706' }}>
                           {formatarMoeda(vLiquido)}
                         </td>
-                        
+
                         <td style={{ ...estilos.td, fontWeight: '700', color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#64748b' }}>
                           {m.statusPagamento === 'PAGO' ? `✅ ${formatarData(dataDoPagamento)}` : '⏳ Aguardando'}
                         </td>
@@ -806,6 +808,16 @@ const estilos: { [key: string]: React.CSSProperties } = {
     border: '1px solid #cbd5e1',
     marginBottom: '1.25rem',
     boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+  },
+  obsFiltroOp: {
+    marginTop: '0.55rem',
+    padding: '0.4rem 0.65rem',
+    borderRadius: '6px',
+    backgroundColor: '#eff6ff',
+    border: '1px solid #bfdbfe',
+    color: '#1e40af',
+    fontSize: '0.75rem',
+    fontWeight: '600',
   },
   inputData: {
     padding: '0.35rem 0.5rem',
@@ -880,37 +892,37 @@ const estilos: { [key: string]: React.CSSProperties } = {
     fontSize: '0.85rem',
     boxShadow: '0 2px 4px rgba(5, 150, 105, 0.2)',
   },
-  gridTotais: { 
-    display: 'grid', 
-    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', 
-    gap: '1rem', 
-    marginBottom: '1.25rem' 
+  gridTotais: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+    gap: '1rem',
+    marginBottom: '1.25rem'
   },
-  cardKpi: { 
-    backgroundColor: '#ffffff', 
-    padding: '1rem', 
-    borderRadius: '12px', 
-    border: '1px solid #e2e8f0', 
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)' 
+  cardKpi: {
+    backgroundColor: '#ffffff',
+    padding: '1rem',
+    borderRadius: '12px',
+    border: '1px solid #e2e8f0',
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
   },
-  cardKpiPendente: { 
-    backgroundColor: '#fffbeb', 
-    padding: '1rem', 
-    borderRadius: '12px', 
-    border: '1px solid #fde68a', 
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)' 
+  cardKpiPendente: {
+    backgroundColor: '#fffbeb',
+    padding: '1rem',
+    borderRadius: '12px',
+    border: '1px solid #fde68a',
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
   },
-  cardKpiPago: { 
-    backgroundColor: '#f0fdf4', 
-    padding: '1rem', 
-    borderRadius: '12px', 
-    border: '1px solid #bbf7d0', 
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)' 
+  cardKpiPago: {
+    backgroundColor: '#f0fdf4',
+    padding: '1rem',
+    borderRadius: '12px',
+    border: '1px solid #bbf7d0',
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
   },
   tituloKpi: { fontSize: '0.75rem', fontWeight: '800', color: '#64748b', textTransform: 'uppercase' },
   tituloKpiPendente: { fontSize: '0.75rem', fontWeight: '800', color: '#b45309', textTransform: 'uppercase' },
   tituloKpiPago: { fontSize: '0.75rem', fontWeight: '800', color: '#166534', textTransform: 'uppercase' },
-  
+
   caixaValoresKpi: {
     display: 'flex',
     alignItems: 'center',
@@ -933,16 +945,16 @@ const estilos: { [key: string]: React.CSSProperties } = {
   valorKpiSecundario: { margin: 0, fontSize: '1.1rem', fontWeight: '800' },
 
   containerAbas: { display: 'flex', gap: '0.35rem', marginBottom: '1rem', overflowX: 'auto' },
-  botaoAba: { 
-    flex: 1, 
-    minHeight: '42px', 
-    padding: '0.5rem 0.75rem', 
-    backgroundColor: '#e2e8f0', 
-    color: '#475569', 
-    border: 'none', 
-    borderRadius: '8px', 
-    fontWeight: '800', 
-    cursor: 'pointer', 
+  botaoAba: {
+    flex: 1,
+    minHeight: '42px',
+    padding: '0.5rem 0.75rem',
+    backgroundColor: '#e2e8f0',
+    color: '#475569',
+    border: 'none',
+    borderRadius: '8px',
+    fontWeight: '800',
+    cursor: 'pointer',
     fontSize: '0.8rem',
     whiteSpace: 'nowrap'
   },
