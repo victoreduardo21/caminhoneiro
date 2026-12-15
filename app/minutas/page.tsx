@@ -6,9 +6,6 @@
  * Localização no Projeto: caminhoneiro/app/minutas/page.tsx
  * Rota no Navegador: /minutas
  * Tecnologias: Next.js (App Router), React, TypeScript, jsPDF
- * Descrição: Filtra minutas por mês/intervalo usando a Data da Operação,
- *            exibe observação visual clara no painel de filtro e mantém
- *            padding-top adequado no mobile para não cobrir o conteúdo.
  * ============================================================================
  */
 
@@ -42,7 +39,72 @@ interface MinutaMotorista {
   valorFinalPago?: number;
   statusPagamento: 'PENDENTE' | 'PAGO';
   placa?: string;
+  cavalo?: string;
   [key: string]: any;
+}
+
+function normalizarStatusPagamento(item: any): 'PENDENTE' | 'PAGO' {
+  const statusLimpo = String(item?.statusPagamento || item?.status || '').toUpperCase().trim();
+  if (statusLimpo === 'PAGO' || statusLimpo === 'QUITADO' || statusLimpo === 'FINALIZADO') {
+    return 'PAGO';
+  }
+  if (
+    item?.dataPagamentoRealizado ||
+    item?.dataPagamento ||
+    (item?.dataPgto && String(item.dataPgto).trim() !== '' && String(item.dataPgto).trim() !== '#N/A')
+  ) {
+    return 'PAGO';
+  }
+  return 'PENDENTE';
+}
+
+function normalizarMinuta(raw: any): MinutaMotorista {
+  const statusNormalizado = normalizarStatusPagamento(raw);
+  const vBruto = Number(
+    raw?.valorBruto ??
+      raw?.['Valor Bruto'] ??
+      raw?.valorFreteOriginal ??
+      raw?.valorFrete ??
+      raw?.frete ??
+      0
+  );
+  const vDiesel = Number(
+    raw?.descontoDiesel ??
+      raw?.descontoAdicionalAplicado ??
+      raw?.valorDescontado ??
+      raw?.valorDiesel ??
+      raw?.valorDespesa ??
+      raw?.despesa ??
+      0
+  );
+  const vRpa =
+    raw?.valorRpa !== undefined && raw?.valorRpa !== null
+      ? Number(raw.valorRpa)
+      : Number((Math.max(0, vBruto - vDiesel) * 0.027).toFixed(2));
+  const vLiquidoCalculado = Number((vBruto - vRpa - vDiesel).toFixed(2));
+  const vLiquido = Number(
+    raw?.valorLiquidoFinal ??
+      raw?.['VALOR LIQUIDO'] ??
+      raw?.valorFinalPago ??
+      vLiquidoCalculado
+  );
+
+  return {
+    ...raw,
+    _id: String(raw?._id || raw?.id || raw?.ref || Math.random()),
+    ref: String(raw?.ref || raw?.REF || 'N/D').trim(),
+    conteiner: String(raw?.conteiner || raw?.CONTEINER || 'N/D').trim(),
+    placa: String(raw?.placa || raw?.cavalo || raw?.CAVALO || '').toUpperCase().trim(),
+    cavalo: String(raw?.cavalo || raw?.placa || raw?.CAVALO || '').toUpperCase().trim(),
+    tipoPgto: String(raw?.tipoPgto || raw?.['TIPO DE PGTO'] || 'PRAZO').trim(),
+    valorBruto: vBruto,
+    valorRpa: vRpa,
+    descontoDiesel: vDiesel,
+    valorLiquidoFinal: vLiquido,
+    valorFinalPago:
+      raw?.valorFinalPago !== undefined ? Number(raw.valorFinalPago) : vLiquido,
+    statusPagamento: statusNormalizado,
+  };
 }
 
 export default function MinutasCaminhoneiroPage() {
@@ -51,7 +113,6 @@ export default function MinutasCaminhoneiroPage() {
   const [minhasPlacas, setMinhasPlacas] = useState<string[]>([]);
   const [placaSelecionada, setPlacaSelecionada] = useState<string>('');
 
-  // ESTADOS DE FILTRO POR DATA DA OPERAÇÃO, MÊS E ABAS
   const [dataInicio, setDataInicio] = useState<string>('');
   const [dataFim, setDataFim] = useState<string>('');
   const [mesAnoSelecionado, setMesAnoSelecionado] = useState<string>('');
@@ -61,9 +122,6 @@ export default function MinutasCaminhoneiroPage() {
   const [carregando, setCarregando] = useState(false);
   const [mensagemStatus, setMensagemStatus] = useState('');
 
-  /**
-   * DEFINE O INTERVALO DE DATA DE INÍCIO E FIM PARA UM MÊS ESPECÍFICO
-   */
   const definirIntervaloMes = useCallback((ano: number, mes: number) => {
     const primeiroDia = new Date(ano, mes, 1);
     const ultimoDia = new Date(ano, mes + 1, 0);
@@ -85,17 +143,11 @@ export default function MinutasCaminhoneiroPage() {
     setMesAnoSelecionado(`${ano}-${mm}`);
   }, []);
 
-  /**
-   * INICIALIZA COM O MÊS ATUAL NA PRIMEIRA CARGA
-   */
   useEffect(() => {
     const hoje = new Date();
     definirIntervaloMes(hoje.getFullYear(), hoje.getMonth());
   }, [definirIntervaloMes]);
 
-  /**
-   * ALTERA AS DATAS AO MUDAR O SELETOR DE MÊS
-   */
   const handleMudarMesSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const valor = e.target.value;
     setMesAnoSelecionado(valor);
@@ -112,18 +164,12 @@ export default function MinutasCaminhoneiroPage() {
     definirIntervaloMes(ano, mes);
   };
 
-  /**
-   * FUNÇÃO AUXILIAR PARA EXTRAIR A DATA DA OPERAÇÃO DE FORMA SEGURA
-   */
   const obterDataOpSegura = (m: MinutaMotorista) => {
     const dataEncontrada = m.dataOp || m['DATA DA OP'] || m.dataOcorrencia || m.createdAt || '';
     if (!dataEncontrada || dataEncontrada === '-') return '-';
     return dataEncontrada;
   };
 
-  /**
-   * FUNÇÃO AUXILIAR PARA EXTRAIR ROTA (ORIGEM -> DESTINO)
-   */
   const obterRotaSegura = (m: MinutaMotorista) => {
     const origem = m.terminalOrigem || m.origem || m['TERMINAL ORIGEM'] || m.pontoAbastecimento || '-';
     const destino = m.terminalDestino || m.destino || m['TERMINAL DESTINO'] || '-';
@@ -132,29 +178,21 @@ export default function MinutasCaminhoneiroPage() {
     return `${origem} ➔ ${destino}`;
   };
 
-  /**
-   * FUNÇÃO AUXILIAR PARA EXTRAIR DESCONTO DE DIESEL
-   */
   const obterDescontoDieselSeguro = (m: MinutaMotorista) => {
     return Number(
       m.descontoDiesel ??
-      m.descontoAdicionalAplicado ??
-      m.valorDescontado ??
-      m.valorDiesel ??
-      0
+        m.descontoAdicionalAplicado ??
+        m.valorDescontado ??
+        m.valorDiesel ??
+        0
     );
   };
 
-  /**
-   * 1. FILTRAGEM COM USEMEMO (POR ABAS E INTERVALO DE DATA DA OPERAÇÃO)
-   */
   const minutasFiltradas = useMemo(() => {
     return minutas.filter((item) => {
-      // Filtro de Abas
       if (abaAtiva === 'PENDENTE' && item.statusPagamento !== 'PENDENTE') return false;
       if (abaAtiva === 'PAGO' && item.statusPagamento !== 'PAGO') return false;
 
-      // Filtro de Datas pela Data da Operação (Início / Fim)
       const dataVerificar = obterDataOpSegura(item);
 
       if (!dataVerificar || dataVerificar === '-') return true;
@@ -181,21 +219,25 @@ export default function MinutasCaminhoneiroPage() {
     });
   }, [minutas, abaAtiva, dataInicio, dataFim]);
 
-  /**
-   * 2. CÁLCULO DOS KPIS COM USEMEMO
-   */
   const resumo = useMemo(() => {
-    let liqPendente = 0, brtPendente = 0, dslPendente = 0, qPendente = 0;
-    let liqPago = 0, brtPago = 0, dslPago = 0, qPago = 0;
+    let liqPendente = 0,
+      brtPendente = 0,
+      dslPendente = 0,
+      qPendente = 0;
+    let liqPago = 0,
+      brtPago = 0,
+      dslPago = 0,
+      qPago = 0;
 
     minutasFiltradas.forEach((m) => {
       const vBruto = Number(m.valorBruto || 0);
-      const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
+      const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : vBruto * 0.027;
       const vDiesel = obterDescontoDieselSeguro(m);
 
-      const vLiquido = m.statusPagamento === 'PAGO'
-        ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
-        : Number(m.valorLiquidoFinal || (vBruto - vRpa - vDiesel));
+      const vLiquido =
+        m.statusPagamento === 'PAGO'
+          ? Number(m.valorFinalPago || m.valorLiquidoFinal || vBruto - vRpa - vDiesel)
+          : Number(m.valorLiquidoFinal || vBruto - vRpa - vDiesel);
 
       if (m.statusPagamento === 'PAGO') {
         liqPago += vLiquido;
@@ -223,89 +265,129 @@ export default function MinutasCaminhoneiroPage() {
     };
   }, [minutasFiltradas]);
 
-  /**
-   * BUSCA DAS MINUTAS NO BACKEND
-   */
-  const carregarMinutasDoMotorista = useCallback(async (placaBusca: string) => {
-    if (!placaBusca || placaBusca.trim() === '') {
-      setMensagemStatus('⚠️ Nenhuma placa selecionada para consulta.');
-      return;
-    }
-
-    setCarregando(true);
-    setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaBusca}...`);
-
-    const baseUrl = apiUrl.replace(/\/$/, '');
-    const token = localStorage.getItem('token_motorista') ||
-                  localStorage.getItem('tokenCaminhoneiro') ||
-                  localStorage.getItem('token') || '';
-
-    const headers: Record<string, string> = {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-    };
-
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const rotasParaTestar = [
-      `${baseUrl}/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
-      `${baseUrl}/api/importacao/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`,
-      `${baseUrl}/caminhoneiros/minhas-minutas?placa=${encodeURIComponent(placaBusca.trim())}`
-    ];
-
-    let sucessoConsulta = false;
-
-    for (const endpoint of rotasParaTestar) {
-      try {
-        const resposta = await fetch(endpoint, { method: 'GET', headers });
-
-        if (resposta.status === 404) continue;
-
-        const contentType = resposta.headers.get('content-type');
-        if (!contentType || !contentType.includes('application/json')) continue;
-
-        const resultado = await resposta.json();
-
-        if (resposta.ok && (resultado.sucesso || Array.isArray(resultado.dados) || Array.isArray(resultado))) {
-          const dadosMinutas: MinutaMotorista[] = resultado.dados || (Array.isArray(resultado) ? resultado : []);
-          setMinutas(dadosMinutas);
-
-          if (dadosMinutas.length === 0) {
-            setMensagemStatus(`ℹ️ Nenhuma minuta encontrada para a placa ${placaBusca}.`);
-          } else {
-            setMensagemStatus(`✅ ${dadosMinutas.length} viagem(ns) encontrada(s) para a placa ${placaBusca}.`);
-          }
-          sucessoConsulta = true;
-          break;
-        }
-      } catch (e) {
-        console.warn(`Tentativa de conexão falhou para: ${endpoint}`);
+  const carregarMinutasDoMotorista = useCallback(
+    async (placaBusca: string) => {
+      const placaLimpa = String(placaBusca || '').trim().toUpperCase();
+      if (!placaLimpa) {
+        setMensagemStatus('⚠️ Nenhuma placa selecionada para consulta.');
+        return;
       }
-    }
 
-    if (!sucessoConsulta) {
-      setMinutas([]);
-      setMensagemStatus(`❌ Não foi possível carregar as minutas da API (${baseUrl}). Verifique a conexão do servidor backend.`);
-    }
+      setCarregando(true);
+      setMensagemStatus(`⏳ A consultar fretes para o veículo ${placaLimpa}...`);
 
-    setCarregando(false);
-  }, [apiUrl]);
+      const baseUrl = apiUrl.replace(/\/$/, '');
+      const token =
+        localStorage.getItem('token_motorista') ||
+        localStorage.getItem('tokenCaminhoneiro') ||
+        localStorage.getItem('token') ||
+        '';
+
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      const encodedPlaca = encodeURIComponent(placaLimpa);
+      const rotasParaTestar = [
+        `${baseUrl}/importacao/minhas-minutas?placa=${encodedPlaca}`,
+        `${baseUrl}/api/importacao/minhas-minutas?placa=${encodedPlaca}`,
+        `${baseUrl}/caminhoneiros/minhas-minutas?placa=${encodedPlaca}`,
+        `${baseUrl}/api/caminhoneiros/minhas-minutas?placa=${encodedPlaca}`,
+        `${baseUrl}/importacao/minutas-placa?placa=${encodedPlaca}`,
+        `${baseUrl}/api/importacao/minutas-placa?placa=${encodedPlaca}`,
+        `${baseUrl}/minutas/motorista?placa=${encodedPlaca}`,
+        `${baseUrl}/api/minutas/motorista?placa=${encodedPlaca}`,
+      ];
+
+      let sucessoConsulta = false;
+
+      for (const endpoint of rotasParaTestar) {
+        try {
+          const resposta = await fetch(endpoint, { method: 'GET', headers });
+
+          if (resposta.status === 404) continue;
+
+          const contentType = resposta.headers.get('content-type');
+          if (!contentType || !contentType.includes('application/json')) continue;
+
+          const resultado = await resposta.json();
+
+          if (
+            resposta.ok &&
+            (resultado.sucesso ||
+              Array.isArray(resultado.dados) ||
+              Array.isArray(resultado.minutas) ||
+              Array.isArray(resultado))
+          ) {
+            const listaBruta: any[] =
+              resultado.dados ||
+              resultado.minutas ||
+              (Array.isArray(resultado) ? resultado : []);
+
+            const dadosMinutas: MinutaMotorista[] = listaBruta.map(normalizarMinuta);
+            setMinutas(dadosMinutas);
+
+            if (dadosMinutas.length === 0) {
+              setMensagemStatus(`ℹ️ Nenhuma minuta encontrada para a placa ${placaLimpa}.`);
+            } else {
+              setMensagemStatus(
+                `✅ ${dadosMinutas.length} viagem(ns) encontrada(s) para a placa ${placaLimpa}.`
+              );
+            }
+            sucessoConsulta = true;
+            break;
+          }
+        } catch {
+          console.warn(`Tentativa de conexão falhou para: ${endpoint}`);
+        }
+      }
+
+      if (!sucessoConsulta) {
+        setMinutas([]);
+        setMensagemStatus(
+          `❌ Não foi possível carregar as minutas da API (${baseUrl}). Verifique a conexão do servidor backend.`
+        );
+      }
+
+      setCarregando(false);
+    },
+    [apiUrl]
+  );
 
   useEffect(() => {
-    const dadosSalvos = localStorage.getItem('motorista') || localStorage.getItem('usuario') || localStorage.getItem('user');
+    const dadosSalvos =
+      localStorage.getItem('motorista') ||
+      localStorage.getItem('usuario') ||
+      localStorage.getItem('user');
     let listaPlacasMotorista: string[] = [];
 
     if (dadosSalvos) {
       try {
         const obj = JSON.parse(dadosSalvos);
         if (Array.isArray(obj.placas) && obj.placas.length > 0) {
-          listaPlacasMotorista = obj.placas.map((p: string) => String(p).trim().toUpperCase());
-        } else if (obj.placa || obj.cavalo) {
-          listaPlacasMotorista = [String(obj.placa || obj.cavalo).trim().toUpperCase()];
+          listaPlacasMotorista = obj.placas.map((p: any) =>
+            String(typeof p === 'object' ? p?.placa || p?.cavalo || '' : p)
+              .trim()
+              .toUpperCase()
+          );
         }
-      } catch (e) {
+        if (Array.isArray(obj.veiculos) && obj.veiculos.length > 0) {
+          obj.veiculos.forEach((v: any) => {
+            const pl = String(typeof v === 'object' ? v?.placa || v?.cavalo || '' : v)
+              .trim()
+              .toUpperCase();
+            if (pl) listaPlacasMotorista.push(pl);
+          });
+        }
+        if (obj.placa || obj.cavalo) {
+          listaPlacasMotorista.push(String(obj.placa || obj.cavalo).trim().toUpperCase());
+        }
+      } catch {
         console.warn('⚠️ Falha ao ler dados da sessão local.');
       }
     }
@@ -318,14 +400,17 @@ export default function MinutasCaminhoneiroPage() {
       setPlacaSelecionada(primeiraPlaca);
       carregarMinutasDoMotorista(primeiraPlaca);
     } else {
-      setMensagemStatus('ℹ️ Nenhuma placa encontrada na sua conta. Cadastre uma placa nas Configurações.');
+      setMensagemStatus(
+        'ℹ️ Nenhuma placa encontrada na sua conta. Informe a placa ou cadastre nas Configurações.'
+      );
     }
   }, [carregarMinutasDoMotorista]);
 
   const handleTrocarPlaca = (novaPlaca: string) => {
-    setPlacaSelecionada(novaPlaca);
-    if (novaPlaca) {
-      carregarMinutasDoMotorista(novaPlaca);
+    const limpa = String(novaPlaca || '').trim().toUpperCase();
+    setPlacaSelecionada(limpa);
+    if (limpa) {
+      carregarMinutasDoMotorista(limpa);
     }
   };
 
@@ -349,7 +434,6 @@ export default function MinutasCaminhoneiroPage() {
     }
   };
 
-  // Opções do Seletor de Mês
   const opcoesMeses = [
     { label: '📅 Todos os Meses', value: '' },
     { label: 'Janeiro / 2026', value: '2026-01' },
@@ -366,9 +450,6 @@ export default function MinutasCaminhoneiroPage() {
     { label: 'Dezembro / 2026', value: '2026-12' },
   ];
 
-  /**
-   * RELATÓRIO PDF
-   */
   const handleBaixarPDF = () => {
     try {
       const doc = new jsPDF();
@@ -381,9 +462,10 @@ export default function MinutasCaminhoneiroPage() {
       doc.setTextColor(100, 116, 139);
       doc.text(`Relatório de Extrato de Fretes - Veículo: ${placaSelecionada}`, 14, 25);
 
-      const textoPeriodo = dataInicio || dataFim
-        ? `Data da Operação: ${dataInicio ? formatarData(dataInicio) : 'Início'} até ${dataFim ? formatarData(dataFim) : 'Hoje'}`
-        : 'Período: Todas as datas';
+      const textoPeriodo =
+        dataInicio || dataFim
+          ? `Data da Operação: ${dataInicio ? formatarData(dataInicio) : 'Início'} até ${dataFim ? formatarData(dataFim) : 'Hoje'}`
+          : 'Período: Todas as datas';
 
       doc.text(`${textoPeriodo} | Emissão: ${new Date().toLocaleDateString('pt-BR')}`, 14, 31);
 
@@ -392,21 +474,30 @@ export default function MinutasCaminhoneiroPage() {
 
       doc.setFontSize(9);
       doc.setTextColor(180, 83, 9);
-      doc.text(`TOTAL A RECEBER: Bruto: ${formatarMoeda(resumo.totalBrutoPendente)} | Líquido a Receber: ${formatarMoeda(resumo.totalLiquidoPendente)} (${resumo.qtdPendentes} pendentes)`, 18, 44);
+      doc.text(
+        `TOTAL A RECEBER: Bruto: ${formatarMoeda(resumo.totalBrutoPendente)} | Líquido a Receber: ${formatarMoeda(resumo.totalLiquidoPendente)} (${resumo.qtdPendentes} pendentes)`,
+        18,
+        44
+      );
 
       doc.setTextColor(22, 101, 52);
-      doc.text(`TOTAL JÁ RECEBIDO: Bruto: ${formatarMoeda(resumo.totalBrutoPago)} | Líquido Já Recebido: ${formatarMoeda(resumo.totalLiquidoPago)} (${resumo.qtdPagas} pagas)`, 18, 52);
+      doc.text(
+        `TOTAL JÁ RECEBIDO: Bruto: ${formatarMoeda(resumo.totalBrutoPago)} | Líquido Já Recebido: ${formatarMoeda(resumo.totalLiquidoPago)} (${resumo.qtdPagas} pagas)`,
+        18,
+        52
+      );
 
       const dadosTabelaPDF = minutasFiltradas.map((m) => {
         const vBruto = Number(m.valorBruto || 0);
-        const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
+        const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : vBruto * 0.027;
         const vDiesel = obterDescontoDieselSeguro(m);
         const dataOpExtraida = obterDataOpSegura(m);
         const rotaExtraida = obterRotaSegura(m);
 
-        const vLiquido = m.statusPagamento === 'PAGO'
-          ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
-          : Number(m.valorLiquidoFinal || (vBruto - vRpa - vDiesel));
+        const vLiquido =
+          m.statusPagamento === 'PAGO'
+            ? Number(m.valorFinalPago || m.valorLiquidoFinal || vBruto - vRpa - vDiesel)
+            : Number(m.valorLiquidoFinal || vBruto - vRpa - vDiesel);
 
         const dataDoPagamento = m.dataPagamentoRealizado || m.dataPagamento;
 
@@ -419,20 +510,39 @@ export default function MinutasCaminhoneiroPage() {
           vDiesel > 0 ? `- ${formatarMoeda(vDiesel)}` : 'R$ 0,00',
           formatarMoeda(vLiquido),
           m.statusPagamento === 'PAGO' ? formatarData(dataDoPagamento) : 'Aguardando',
-          m.statusPagamento === 'PAGO' ? 'PAGO' : 'PENDENTE'
+          m.statusPagamento === 'PAGO' ? 'PAGO' : 'PENDENTE',
         ];
       });
 
       autoTable(doc, {
         startY: 66,
-        head: [['REF', 'Contêiner', 'Data Op.', 'Rota', 'Valor Bruto', 'Desc. Diesel', 'Valor Liq.', 'Data PGTO', 'Status']],
+        head: [
+          [
+            'REF',
+            'Contêiner',
+            'Data Op.',
+            'Rota',
+            'Valor Bruto',
+            'Desc. Diesel',
+            'Valor Liq.',
+            'Data PGTO',
+            'Status',
+          ],
+        ],
         body: dadosTabelaPDF,
-        headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7 },
+        headStyles: {
+          fillColor: [37, 99, 235],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 7,
+        },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         styles: { fontSize: 7, cellPadding: 2.5 },
       });
 
-      doc.save(`Extrato_Fretes_${placaSelecionada}_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(
+        `Extrato_Fretes_${placaSelecionada}_${new Date().toISOString().split('T')[0]}.pdf`
+      );
 
       setMensagemStatus('🎉 Relatório PDF baixado com sucesso!');
       setTimeout(() => setMensagemStatus(''), 4000);
@@ -443,9 +553,14 @@ export default function MinutasCaminhoneiroPage() {
   };
 
   return (
-    <div style={{ minHeight: '100dvh', backgroundColor: '#f8fafc', color: '#0f172a', overflowX: 'hidden' }}>
-
-      {/* CORREÇÃO DO LAYOUT EM DISPOSITIVOS MÓVEIS */}
+    <div
+      style={{
+        minHeight: '100dvh',
+        backgroundColor: '#f8fafc',
+        color: '#0f172a',
+        overflowX: 'hidden',
+      }}
+    >
       <style jsx global>{`
         .area-conteudo-pagina {
           padding: 1.25rem;
@@ -468,7 +583,6 @@ export default function MinutasCaminhoneiroPage() {
             width: 100% !important;
             max-width: 100% !important;
             padding: 1rem !important;
-            /* ADICIONADO ESPAÇAMENTO NO TOPO PARA NÃO COBRIR O CONTEÚDO ATRÁS DA NAVBAR FIXA */
             padding-top: 85px !important;
           }
         }
@@ -482,7 +596,14 @@ export default function MinutasCaminhoneiroPage() {
             <h1 style={{ fontSize: '1.5rem', fontWeight: '800', color: '#0f172a', margin: 0 }}>
               🚚 Minhas Minutas
             </h1>
-            <p style={{ color: '#64748b', margin: '0.25rem 0 0 0', fontSize: '0.85rem', fontWeight: '500' }}>
+            <p
+              style={{
+                color: '#64748b',
+                margin: '0.25rem 0 0 0',
+                fontSize: '0.85rem',
+                fontWeight: '500',
+              }}
+            >
               Consulte os fretes, descontos de combustível e pagamentos filtrados pela data da operação
             </p>
           </div>
@@ -493,7 +614,9 @@ export default function MinutasCaminhoneiroPage() {
             </button>
 
             <div style={estilos.caixaSeletor}>
-              <span style={{ fontSize: '0.85rem', fontWeight: '800', color: '#475569' }}>Veículo:</span>
+              <span style={{ fontSize: '0.85rem', fontWeight: '800', color: '#475569' }}>
+                Veículo:
+              </span>
 
               {minhasPlacas.length > 0 ? (
                 <select
@@ -528,13 +651,12 @@ export default function MinutasCaminhoneiroPage() {
           </div>
         </header>
 
-        {/* PAINEL DE FILTRO DE DATA DA OPERAÇÃO E MÊS DE REFERÊNCIA */}
         <section style={estilos.painelFiltroDatas}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-
-            {/* SELETOR RÁPIDO DE MÊS */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>🗓️ Mês (Data da Operação):</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>
+                🗓️ Mês (Data da Operação):
+              </span>
               <select
                 value={mesAnoSelecionado}
                 onChange={handleMudarMesSelect}
@@ -549,7 +671,9 @@ export default function MinutasCaminhoneiroPage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>Data Op. De:</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>
+                Data Op. De:
+              </span>
               <input
                 type="date"
                 value={dataInicio}
@@ -562,7 +686,9 @@ export default function MinutasCaminhoneiroPage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>Até:</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#64748b' }}>
+                Até:
+              </span>
               <input
                 type="date"
                 value={dataFim}
@@ -586,27 +712,44 @@ export default function MinutasCaminhoneiroPage() {
           </div>
 
           <div style={estilos.obsFiltroOp}>
-            ℹ️ <strong>OBS:</strong> Este filtro considera exclusivamente a <strong>Data da Operação</strong> de cada minuta (e não a data de pagamento).
+            ℹ️ <strong>OBS:</strong> Este filtro considera exclusivamente a{' '}
+            <strong>Data da Operação</strong> de cada minuta (e não a data de pagamento).
           </div>
         </section>
 
         {mensagemStatus && (
-          <div style={{
-            padding: '0.85rem',
-            borderRadius: '10px',
-            fontSize: '0.85rem',
-            fontWeight: '700',
-            marginBottom: '1.25rem',
-            backgroundColor: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#fef2f2' : mensagemStatus.includes('✅') ? '#f0fdf4' : '#eff6ff',
-            color: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#991b1b' : mensagemStatus.includes('✅') ? '#166534' : '#1e40af',
-            border: '1px solid',
-            borderColor: mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️') ? '#fecaca' : mensagemStatus.includes('✅') ? '#bbf7d0' : '#bfdbfe',
-          }}>
+          <div
+            style={{
+              padding: '0.85rem',
+              borderRadius: '10px',
+              fontSize: '0.85rem',
+              fontWeight: '700',
+              marginBottom: '1.25rem',
+              backgroundColor:
+                mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️')
+                  ? '#fef2f2'
+                  : mensagemStatus.includes('✅')
+                    ? '#f0fdf4'
+                    : '#eff6ff',
+              color:
+                mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️')
+                  ? '#991b1b'
+                  : mensagemStatus.includes('✅')
+                    ? '#166534'
+                    : '#1e40af',
+              border: '1px solid',
+              borderColor:
+                mensagemStatus.includes('❌') || mensagemStatus.includes('⚠️')
+                  ? '#fecaca'
+                  : mensagemStatus.includes('✅')
+                    ? '#bbf7d0'
+                    : '#bfdbfe',
+            }}
+          >
             {mensagemStatus}
           </div>
         )}
 
-        {/* CARDS DE KPIS */}
         <section style={estilos.gridTotais}>
           <div style={estilos.cardKpiPendente}>
             <span style={estilos.tituloKpiPendente}>⏳ TOTAL A RECEBER (PENDENTES)</span>
@@ -629,7 +772,15 @@ export default function MinutasCaminhoneiroPage() {
               </div>
             </div>
 
-            <span style={{ fontSize: '0.75rem', color: '#78350f', fontWeight: '600', marginTop: '0.35rem', display: 'block' }}>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                color: '#78350f',
+                fontWeight: '600',
+                marginTop: '0.35rem',
+                display: 'block',
+              }}
+            >
               {resumo.qtdPendentes} viagem(ns) aguardando pagamento
             </span>
           </div>
@@ -655,7 +806,15 @@ export default function MinutasCaminhoneiroPage() {
               </div>
             </div>
 
-            <span style={{ fontSize: '0.75rem', color: '#14532d', fontWeight: '600', marginTop: '0.35rem', display: 'block' }}>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                color: '#14532d',
+                fontWeight: '600',
+                marginTop: '0.35rem',
+                display: 'block',
+              }}
+            >
               {resumo.qtdPagas} pagamento(s) efetuado(s)
             </span>
           </div>
@@ -669,10 +828,8 @@ export default function MinutasCaminhoneiroPage() {
               Pendentes: {resumo.qtdPendentes} | Pagas: {resumo.qtdPagas}
             </span>
           </div>
-
         </section>
 
-        {/* ABAS */}
         <div style={estilos.containerAbas}>
           <button
             onClick={() => setAbaAtiva('TODAS')}
@@ -682,7 +839,10 @@ export default function MinutasCaminhoneiroPage() {
           </button>
           <button
             onClick={() => setAbaAtiva('PENDENTE')}
-            style={{ ...estilos.botaoAba, ...(abaAtiva === 'PENDENTE' ? estilos.botaoAbaAtivo : {}) }}
+            style={{
+              ...estilos.botaoAba,
+              ...(abaAtiva === 'PENDENTE' ? estilos.botaoAbaAtivo : {}),
+            }}
           >
             ⏳ Pendentes ({resumo.qtdPendentes})
           </button>
@@ -694,7 +854,6 @@ export default function MinutasCaminhoneiroPage() {
           </button>
         </div>
 
-        {/* TABELA */}
         <section style={estilos.cardBoxTabela}>
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <table style={estilos.tabela}>
@@ -714,21 +873,30 @@ export default function MinutasCaminhoneiroPage() {
               <tbody>
                 {minutasFiltradas.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontWeight: '600' }}>
+                    <td
+                      colSpan={9}
+                      style={{
+                        textAlign: 'center',
+                        padding: '2rem',
+                        color: '#64748b',
+                        fontWeight: '600',
+                      }}
+                    >
                       Nenhuma minuta encontrada para a data da operação selecionada.
                     </td>
                   </tr>
                 ) : (
                   minutasFiltradas.map((m) => {
                     const vBruto = Number(m.valorBruto || 0);
-                    const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : (vBruto * 0.027);
+                    const vRpa = m.valorRpa !== undefined ? Number(m.valorRpa) : vBruto * 0.027;
                     const vDiesel = obterDescontoDieselSeguro(m);
                     const dataOpExtraida = obterDataOpSegura(m);
                     const rotaExtraida = obterRotaSegura(m);
 
-                    const vLiquido = m.statusPagamento === 'PAGO'
-                      ? Number(m.valorFinalPago || m.valorLiquidoFinal || (vBruto - vRpa - vDiesel))
-                      : Number(m.valorLiquidoFinal || (vBruto - vRpa - vDiesel));
+                    const vLiquido =
+                      m.statusPagamento === 'PAGO'
+                        ? Number(m.valorFinalPago || m.valorLiquidoFinal || vBruto - vRpa - vDiesel)
+                        : Number(m.valorLiquidoFinal || vBruto - vRpa - vDiesel);
 
                     const dataDoPagamento = m.dataPagamentoRealizado || m.dataPagamento;
 
@@ -742,38 +910,60 @@ export default function MinutasCaminhoneiroPage() {
                         <td style={{ ...estilos.td, fontWeight: '700', color: '#0f172a' }}>
                           📅 {formatarData(dataOpExtraida)}
                         </td>
-                        <td style={estilos.td}>
-                          {rotaExtraida}
-                        </td>
+                        <td style={estilos.td}>{rotaExtraida}</td>
                         <td style={estilos.td}>{m.tipoPgto}</td>
 
                         <td style={{ ...estilos.td, fontWeight: '700', color: '#334155' }}>
                           {formatarMoeda(vBruto)}
                         </td>
 
-                        <td style={{ ...estilos.td, fontWeight: '700', color: vDiesel > 0 ? '#dc2626' : '#94a3b8' }}>
+                        <td
+                          style={{
+                            ...estilos.td,
+                            fontWeight: '700',
+                            color: vDiesel > 0 ? '#dc2626' : '#94a3b8',
+                          }}
+                        >
                           {vDiesel > 0 ? `- ${formatarMoeda(vDiesel)}` : 'R$ 0,00'}
                         </td>
 
-                        <td style={{ ...estilos.td, fontWeight: '800', color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#d97706' }}>
+                        <td
+                          style={{
+                            ...estilos.td,
+                            fontWeight: '800',
+                            color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#d97706',
+                          }}
+                        >
                           {formatarMoeda(vLiquido)}
                         </td>
 
-                        <td style={{ ...estilos.td, fontWeight: '700', color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#64748b' }}>
-                          {m.statusPagamento === 'PAGO' ? `✅ ${formatarData(dataDoPagamento)}` : '⏳ Aguardando'}
+                        <td
+                          style={{
+                            ...estilos.td,
+                            fontWeight: '700',
+                            color: m.statusPagamento === 'PAGO' ? '#16a34a' : '#64748b',
+                          }}
+                        >
+                          {m.statusPagamento === 'PAGO'
+                            ? `✅ ${formatarData(dataDoPagamento)}`
+                            : '⏳ Aguardando'}
                         </td>
 
                         <td style={estilos.td}>
-                          <span style={{
-                            padding: '0.25rem 0.6rem',
-                            borderRadius: '6px',
-                            fontSize: '0.75rem',
-                            fontWeight: '800',
-                            backgroundColor: m.statusPagamento === 'PAGO' ? '#f0fdf4' : '#fffbeb',
-                            color: m.statusPagamento === 'PAGO' ? '#166534' : '#b45309',
-                            border: '1px solid',
-                            borderColor: m.statusPagamento === 'PAGO' ? '#bbf7d0' : '#fde68a',
-                          }}>
+                          <span
+                            style={{
+                              padding: '0.25rem 0.6rem',
+                              borderRadius: '6px',
+                              fontSize: '0.75rem',
+                              fontWeight: '800',
+                              backgroundColor:
+                                m.statusPagamento === 'PAGO' ? '#f0fdf4' : '#fffbeb',
+                              color: m.statusPagamento === 'PAGO' ? '#166534' : '#b45309',
+                              border: '1px solid',
+                              borderColor:
+                                m.statusPagamento === 'PAGO' ? '#bbf7d0' : '#fde68a',
+                            }}
+                          >
                             {m.statusPagamento === 'PAGO' ? '✅ PAGO' : '⏳ PENDENTE'}
                           </span>
                         </td>
@@ -785,7 +975,6 @@ export default function MinutasCaminhoneiroPage() {
             </table>
           </div>
         </section>
-
       </main>
     </div>
   );
@@ -896,33 +1085,47 @@ const estilos: { [key: string]: React.CSSProperties } = {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
     gap: '1rem',
-    marginBottom: '1.25rem'
+    marginBottom: '1.25rem',
   },
   cardKpi: {
     backgroundColor: '#ffffff',
     padding: '1rem',
     borderRadius: '12px',
     border: '1px solid #e2e8f0',
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)',
   },
   cardKpiPendente: {
     backgroundColor: '#fffbeb',
     padding: '1rem',
     borderRadius: '12px',
     border: '1px solid #fde68a',
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)',
   },
   cardKpiPago: {
     backgroundColor: '#f0fdf4',
     padding: '1rem',
     borderRadius: '12px',
     border: '1px solid #bbf7d0',
-    boxShadow: '0 2px 4px rgba(0,0,0,0.03)'
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)',
   },
-  tituloKpi: { fontSize: '0.75rem', fontWeight: '800', color: '#64748b', textTransform: 'uppercase' },
-  tituloKpiPendente: { fontSize: '0.75rem', fontWeight: '800', color: '#b45309', textTransform: 'uppercase' },
-  tituloKpiPago: { fontSize: '0.75rem', fontWeight: '800', color: '#166534', textTransform: 'uppercase' },
-
+  tituloKpi: {
+    fontSize: '0.75rem',
+    fontWeight: '800',
+    color: '#64748b',
+    textTransform: 'uppercase',
+  },
+  tituloKpiPendente: {
+    fontSize: '0.75rem',
+    fontWeight: '800',
+    color: '#b45309',
+    textTransform: 'uppercase',
+  },
+  tituloKpiPago: {
+    fontSize: '0.75rem',
+    fontWeight: '800',
+    color: '#166534',
+    textTransform: 'uppercase',
+  },
   caixaValoresKpi: {
     display: 'flex',
     alignItems: 'center',
@@ -943,7 +1146,6 @@ const estilos: { [key: string]: React.CSSProperties } = {
   },
   valorKpi: { margin: 0, fontSize: '1.25rem', fontWeight: '800' },
   valorKpiSecundario: { margin: 0, fontSize: '1.1rem', fontWeight: '800' },
-
   containerAbas: { display: 'flex', gap: '0.35rem', marginBottom: '1rem', overflowX: 'auto' },
   botaoAba: {
     flex: 1,
@@ -956,11 +1158,25 @@ const estilos: { [key: string]: React.CSSProperties } = {
     fontWeight: '800',
     cursor: 'pointer',
     fontSize: '0.8rem',
-    whiteSpace: 'nowrap'
+    whiteSpace: 'nowrap',
   },
   botaoAbaAtivo: { backgroundColor: '#2563eb', color: '#ffffff' },
-  cardBoxTabela: { backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.03)' },
+  cardBoxTabela: {
+    backgroundColor: '#ffffff',
+    borderRadius: '12px',
+    border: '1px solid #e2e8f0',
+    overflow: 'hidden',
+    boxShadow: '0 2px 4px rgba(0,0,0,0.03)',
+  },
   tabela: { width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' },
-  th: { padding: '0.75rem 0.85rem', backgroundColor: '#f1f5f9', color: '#475569', fontWeight: '800', fontSize: '0.75rem', textTransform: 'uppercase', whiteSpace: 'nowrap' },
+  th: {
+    padding: '0.75rem 0.85rem',
+    backgroundColor: '#f1f5f9',
+    color: '#475569',
+    fontWeight: '800',
+    fontSize: '0.75rem',
+    textTransform: 'uppercase',
+    whiteSpace: 'nowrap',
+  },
   td: { padding: '0.75rem 0.85rem', color: '#1e293b', whiteSpace: 'nowrap' },
 };
